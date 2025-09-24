@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: 0BSD
+# Copyright 2025 buhflipexplode
+#
+# DRAFT of the license policy file (docs/repoc-design.rst, "Policy file"),
+# derived from docs/license-policy.rst of the Curve repository.  The file name
+# and the two LicenseRef identifiers are pending the owner (src/pending.h).
+
+# permitted licenses
+permitted   MIT
+permitted   BSD-2-Clause
+permitted   BSD-3-Clause
+permitted   ISC
+permitted   0BSD
+permitted   Apache-2.0
+permitted   Apache-2.0 WITH LLVM-exception
+permitted   Zlib
+permitted   Unlicense
+permitted   CC0-1.0
+permitted   NCSA
+permitted   bzip2-1.0.6
+permitted   LicenseRef-Public-Domain
+
+# copyleft
+prohibited  GPL-*
+prohibited  LGPL-*
+prohibited  AGPL-*
+prohibited  MPL-*
+prohibited  EPL-*
+prohibited  CDDL-*
+prohibited  EUPL-*
+prohibited  CC-BY-SA-*
+prohibited  OSL-*
+
+# exceptions (docs/license-policy.rst)
+exception   linux                shipped     GPL-2.0-only
+exception   linux-api-headers    shipped     GPL-2.0-only WITH Linux-syscall-note
+exception   credere-diff         shipped     BSD-1-Clause
+exception   credere-diff         shipped     LicenseRef-PENDING-NAME-Caldera
+exception   credere-awk          shipped     LicenseRef-PENDING-NAME-Lucent
+exception   python               build-time  PSF-2.0
+exception   perl                 build-time  Artistic-1.0-Perl
+exception   perl                 build-time  GPL-1.0-or-later
+
+# notices (ADR 0014, 0026, 0039); the markers are the names that the notices carry
+notice      credere-diff  usr/share/licenses/credere-diff/diffreg.notice  marker Caldera International
+notice      credere-diff  usr/share/licenses/credere-diff/patch.notice    marker Larry Wall
+notice      credere-awk   usr/share/licenses/credere-awk/awk.LICENSE      marker Lucent Technologies
+
+repository  core   binary
+repository  extra  recipes
+repository  rev    recipes
