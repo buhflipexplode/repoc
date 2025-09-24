@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: 0BSD
+# Copyright 2025 buhflipexplode
+#
+# POSIX make.
+#
+#   make [all]            build repoc, repoc-build and librepoc.a
+#   make check            build and run the unit tests (sh test/run.sh)
+#   make install          install under $(DESTDIR)$(PREFIX)
+#   make clean
+#
+# Sanitizer build of everything:
+#   make clean && make check CFLAGS='-g -O1 -fsanitize=address,undefined'
+
+CC = cc
+STD = -std=c99
+WARN = -Wall -Wextra -Werror -pedantic
+CFLAGS = -O2
+CPPFLAGS =
+LDFLAGS =
+LIBS = -larchive -lcrypto -lzstd -lz
+
+PREFIX = /usr/local
+BINDIR = $(PREFIX)/bin
+DESTDIR =
+
+HDRS = src/posix.h src/util.h src/pending.h src/version.h src/vercmp.h \
+	src/kv.h src/mtree.h src/spdx.h src/policy.h src/conf.h src/meta.h \
+	src/pkg.h src/recipe.h src/closure.h src/compare.h src/cli.h \
+	src/lint.h src/dbread.h src/cmdcommon.h src/finalize.h \
+	src/sh_harness.inc
+
+LIBOBJ = src/util.o src/vercmp.o src/kv.o src/mtree.o src/spdx.o \
+	src/policy.o src/conf.o src/meta.o src/pkg.o src/recipe.o \
+	src/closure.o src/compare.o src/cli.o src/finalize.o src/lint.o \
+	src/dbread.o src/cmdcommon.o
+
+TESTS = t_util t_vercmp t_kv t_mtree t_spdx t_policy t_conf t_pkg \
+	t_recipe t_closure t_cli t_compare t_fuzz
+
+.SUFFIXES: .c .o
+
+all: repoc repoc-build
+
+.c.o:
+	$(CC) $(STD) $(WARN) $(CFLAGS) $(CPPFLAGS) -Isrc -c -o $@ $<
+
+$(LIBOBJ) src/cmd/repoc_main.o src/cmd/build_main.o: $(HDRS)
+
+src/sh_harness.inc: src/sh/harness.sh src/sh/tocstr.sed
+	sed -f src/sh/tocstr.sed src/sh/harness.sh > $@
+
+librepoc.a: $(LIBOBJ)
+	rm -f $@
+	ar rc $@ $(LIBOBJ)
+
+repoc: src/cmd/repoc_main.o librepoc.a
+	$(CC) $(LDFLAGS) $(CFLAGS) -o $@ src/cmd/repoc_main.o librepoc.a $(LIBS)
+
+repoc-build: src/cmd/build_main.o librepoc.a
+	$(CC) $(LDFLAGS) $(CFLAGS) -o $@ src/cmd/build_main.o librepoc.a $(LIBS)
+
+tests: librepoc.a
+	for t in $(TESTS); do \
+		$(CC) $(STD) $(WARN) $(CFLAGS) $(CPPFLAGS) -Isrc -Itest \
+			$(LDFLAGS) -o test/$$t test/$$t.c librepoc.a $(LIBS) \
+			|| exit 1; \
+	done
+
+check: all tests
+	REPOC_BUILD=`pwd` sh test/run.sh
+
+install: all
+	mkdir -p $(DESTDIR)$(BINDIR)
+	cp repoc repoc-build $(DESTDIR)$(BINDIR)/
+	chmod 755 $(DESTDIR)$(BINDIR)/repoc $(DESTDIR)$(BINDIR)/repoc-build
+
+clean:
+	rm -f repoc repoc-build librepoc.a src/*.o src/cmd/*.o src/sh_harness.inc
+	for t in $(TESTS); do rm -f test/$$t; done

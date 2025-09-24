@@ -1,0 +1,8 @@
+*.o
+*.a
+/repoc
+/repoc-build
+/test/t_*
+!/test/t_*.c
+/src/sh_harness.inc
+/build/
