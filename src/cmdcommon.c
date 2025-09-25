@@ -1,0 +1,157 @@
+/* SPDX-License-Identifier: 0BSD */
+/* Copyright 2025 buhflipexplode */
+#include "posix.h"
+
+#include <dirent.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "cli.h"
+#include "cmdcommon.h"
+#include "kv.h"
+#include "pending.h"
+
+int
+rp_cmd_load_conf(const char *path, struct rp_conf *c, struct rp_err *e)
+{
+	rp_conf_init(c);
+	if (path == NULL) {
+		if (access(RP_DEFAULT_CONF, R_OK) != 0)
+			return 0;
+		path = RP_DEFAULT_CONF;
+	}
+	return rp_conf_load(path, c, e);
+}
+
+int
+rp_cmd_load_policy(const struct rp_conf *c, const char *override,
+    struct rp_policy *p, int *loaded, struct rp_err *e)
+{
+	char *path = NULL;
+	int explicit_path = 0, rc;
+
+	rp_policy_init(p);
+	*loaded = 0;
+	if (override != NULL) {
+		path = rp_xstrdup(override);
+		explicit_path = 1;
+	} else if (c->policy_file != NULL) {
+		path = rp_xstrdup(c->policy_file);
+		explicit_path = 1;
+	} else {
+		path = rp_xprintf("%s/%s", RP_DEFAULT_POLICY_DIR,
+		    PN_POLICY_FILE_NAME);
+	}
+	if (!explicit_path && access(path, R_OK) != 0) {
+		free(path);
+		return 0;
+	}
+	rc = rp_policy_load(path, p, e);
+	free(path);
+	if (rc == 0)
+		*loaded = 1;
+	return rc;
+}
+
+int
+rp_cmd_sandbox_ok(const struct rp_conf *c, struct rp_err *e)
+{
+	if (c->sandbox != NULL && strcmp(c->sandbox, PN_SANDBOX_CURRENT) == 0)
+		return 0;
+	if (c->sandbox == NULL)
+		return rp_err_set(e, RP_E_BUILD, PN_CONF_SANDBOX,
+		    "evaluating a recipe runs its code; set %s to %s only "
+		    "when repoc already runs inside the build sandbox",
+		    PN_CONF_SANDBOX, PN_SANDBOX_CURRENT);
+	return rp_err_set(e, RP_E_BUILD, c->sandbox,
+	    "this sandbox backend belongs to work item W6 and is not "
+	    "available");
+}
+
+int
+rp_cmd_eval_recipe(const struct rp_conf *c, const char *dir,
+    struct rp_recipe *r, struct rp_err *e)
+{
+	size_t i;
+	int rc;
+
+	rp_recipe_init(r);
+	rc = rp_cmd_sandbox_ok(c, e);
+	if (rc != 0)
+		return rc;
+	rc = rp_recipe_eval(dir, NULL, r, e);
+	for (i = 0; i < r->errors.n; i++)
+		rp_cli_errorf("%s: %s", dir, r->errors.v[i]);
+	for (i = 0; i < r->warnings.n; i++)
+		rp_cli_warn("%s: %s", dir, r->warnings.v[i]);
+	return rc;
+}
+
+int
+rp_cmd_installed(const char *dbpath, struct rp_sl *out, struct rp_err *e)
+{
+	char *dir = rp_xprintf("%s/local", dbpath);
+	DIR *d = opendir(dir);
+	struct dirent *de;
+	struct rp_sl names;
+	size_t i;
+
+	rp_sl_init(&names);
+	if (d == NULL) {
+		free(dir);
+		return 0;
+	}
+	while ((de = readdir(d)) != NULL)
+		if (de->d_name[0] != '.' && strcmp(de->d_name, "ALPM_DB_VERSION") != 0)
+			rp_sl_add(&names, de->d_name);
+	closedir(d);
+	rp_sl_sort(&names);
+	for (i = 0; i < names.n; i++) {
+		char *p = rp_xprintf("%s/%s/desc", dir, names.v[i]), *txt;
+		size_t len;
+		struct rp_secs s;
+		const struct rp_sec *nm, *ver, *arch;
+
+		if (rp_read_file(p, 1u << 22, &txt, &len, e) != 0) {
+			free(p);
+			rp_sl_free(&names);
+			free(dir);
+			return e != NULL ? e->code : RP_E_SYSTEM;
+		}
+		free(p);
+		if (rp_secs_parse(txt, len, names.v[i], &s, e) != 0) {
+			free(txt);
+			rp_sl_free(&names);
+			free(dir);
+			return RP_E_VERIFY;
+		}
+		nm = rp_secs_get(&s, "NAME");
+		ver = rp_secs_get(&s, "VERSION");
+		arch = rp_secs_get(&s, "ARCH");
+		if (nm != NULL && ver != NULL && arch != NULL &&
+		    nm->lines.n > 0 && ver->lines.n > 0 && arch->lines.n > 0)
+			rp_sl_addown(out, rp_xprintf("%s-%s-%s", nm->lines.v[0],
+			    ver->lines.v[0], arch->lines.v[0]));
+		rp_secs_free(&s);
+		free(txt);
+	}
+	rp_sl_free(&names);
+	free(dir);
+	return 0;
+}
+
+char *
+rp_cmd_repo_of_dir(const char *dir)
+{
+	char real[PATH_MAX], *up, *res;
+
+	if (realpath(dir, real) == NULL)
+		return NULL;
+	up = rp_dirname(real);
+	res = rp_xstrdup(rp_basename(up));
+	free(up);
+	return res;
+}
