@@ -30,11 +30,10 @@ struct rp_conf {
 	long parallel_downloads;
 	char *siglevel;
 	char *localfilesiglevel;
-	/* names pending the owner (src/pending.h) */
-	struct rp_sl allow;   /* PN_CONF_ALLOW, repeated */
-	char *policy_file;    /* PN_CONF_POLICY */
-	char *sandbox;        /* PN_CONF_SANDBOX */
-	char *image;          /* PN_CONF_IMAGE */
+	struct rp_sl allow;   /* AllowLicense, repeated */
+	char *policy_file;    /* PolicyFile */
+	char *sandbox;        /* Sandbox */
+	char *image;          /* BuildImage */
 	char *cpus, *memory, *pids, *timeout;
 	/* [build]: CARCH, CFLAGS, ... as written, in order */
 	struct rp_kv build;

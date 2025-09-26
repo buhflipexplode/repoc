@@ -6,7 +6,6 @@
 #include <string.h>
 
 #include "conf.h"
-#include "pending.h"
 
 static void
 setstr(char **dst, const char *v)
@@ -446,21 +445,21 @@ parse_depth(const char *text, size_t len, const char *obj, struct rp_conf *c,
 					setstr(&c->siglevel, val);
 				else
 					setstr(&c->localfilesiglevel, val);
-			} else if (strcmp(key, PN_CONF_ALLOW) == 0) {
+			} else if (strcmp(key, "AllowLicense") == 0) {
 				rp_sl_split_words(&c->allow, val);
-			} else if (strcmp(key, PN_CONF_POLICY) == 0) {
+			} else if (strcmp(key, "PolicyFile") == 0) {
 				setstr(&c->policy_file, val);
-			} else if (strcmp(key, PN_CONF_SANDBOX) == 0) {
+			} else if (strcmp(key, "Sandbox") == 0) {
 				setstr(&c->sandbox, val);
-			} else if (strcmp(key, PN_CONF_IMAGE) == 0) {
+			} else if (strcmp(key, "BuildImage") == 0) {
 				setstr(&c->image, val);
-			} else if (strcmp(key, PN_CONF_CPUS) == 0) {
+			} else if (strcmp(key, "BuildCpus") == 0) {
 				setstr(&c->cpus, val);
-			} else if (strcmp(key, PN_CONF_MEMORY) == 0) {
+			} else if (strcmp(key, "BuildMemory") == 0) {
 				setstr(&c->memory, val);
-			} else if (strcmp(key, PN_CONF_PIDS) == 0) {
+			} else if (strcmp(key, "BuildPids") == 0) {
 				setstr(&c->pids, val);
-			} else if (strcmp(key, PN_CONF_TIMEOUT) == 0) {
+			} else if (strcmp(key, "BuildTimeout") == 0) {
 				setstr(&c->timeout, val);
 			} else if (strcmp(key, "Server") == 0) {
 				rc = cerr(e, obj, line,

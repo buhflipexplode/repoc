@@ -13,7 +13,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "pending.h"
 #include "pkg.h"
 #include "policy.h"
 #include "recipe.h"
@@ -558,18 +557,18 @@ rp_recipe_from_records(const char *dir, const char *file_text, size_t file_len,
 			lerr(r, "install: the file \"%s\" is not in the recipe "
 			    "directory", v, NULL);
 	}
-	v = vars_get(&t, PN_VAR_OWNERSHIP);
+	v = vars_get(&t, "ownership");
 	if (v != NULL) {
 		struct rp_own o;
 		struct rp_err pe;
 
 		r->ownership = rp_xstrdup(v);
 		if (rp_own_parse(v, &o, &pe) != 0)
-			lerr(r, "%s: %s", PN_VAR_OWNERSHIP, pe.msg);
+			lerr(r, "%s: %s", "ownership", pe.msg);
 		else
 			rp_own_free(&o);
 	}
-	v = vars_get(&t, PN_VAR_VARYING);
+	v = vars_get(&t, "varying");
 	if (v != NULL) {
 		struct rp_sl w;
 
@@ -580,7 +579,7 @@ rp_recipe_from_records(const char *dir, const char *file_text, size_t file_len,
 			struct rp_err pe;
 
 			if (rp_path_check(w.v[i], &pe) != 0)
-				lerr(r, "%s: %s", PN_VAR_VARYING, pe.msg);
+				lerr(r, "%s: %s", "varying", pe.msg);
 		}
 		rp_sl_free(&w);
 	}
@@ -653,7 +652,7 @@ rp_recipe_from_records(const char *dir, const char *file_text, size_t file_len,
 			pk->install = rp_xstrdup(r->install);
 		/* overrides */
 		for (k = 0; k < sizeof ovr_vars / sizeof ovr_vars[0]; k++) {
-			char *name = rp_xprintf("%s%s_%s", PN_VAR_OVERRIDE_PREFIX,
+			char *name = rp_xprintf("override_%s_%s",
 			    ovr_vars[k].name, suf);
 			const char *ov = vars_get(&t, name);
 
@@ -845,9 +844,9 @@ run_harness(const char *dir, const struct rp_eval_opts *o, struct rp_buf *rec,
 	argv[2] = (char *)rp_harness_text;
 	argv[3] = (char *)"repoc-harness";
 	argv[4] = recipe;
-	argv[5] = (char *)PN_VAR_OVERRIDE_PREFIX;
-	argv[6] = (char *)PN_VAR_OWNERSHIP;
-	argv[7] = (char *)PN_VAR_VARYING;
+	argv[5] = (char *)"override_";
+	argv[6] = (char *)"ownership";
+	argv[7] = (char *)"varying";
 	argv[8] = NULL;
 	pid = fork();
 	if (pid < 0) {

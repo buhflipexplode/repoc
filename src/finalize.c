@@ -14,7 +14,6 @@
 #include <zstd.h>
 
 #include "finalize.h"
-#include "pending.h"
 #include "version.h"
 
 /* ---- small tree helpers ---- */
@@ -494,9 +493,9 @@ rp_buildinfo_text(const struct rp_recipe *r, const struct rp_pmeta *m,
 			rp_buf_printf(&b, "makeflags = %s\n", v);
 	}
 	if (bp->image_digest != NULL && bp->image_digest[0] != '\0')
-		rp_buf_printf(&b, "%s = %s\n", PN_BI_IMAGE, bp->image_digest);
-	rp_buf_printf(&b, "%s = %s\n", PN_BI_LIBARCHIVE, archive_version_string());
-	rp_buf_printf(&b, "%s = %s\n", PN_BI_ZSTD, ZSTD_versionString());
+		rp_buf_printf(&b, "buildimage = %s\n", bp->image_digest);
+	rp_buf_printf(&b, "libarchive = %s\n", archive_version_string());
+	rp_buf_printf(&b, "zstd = %s\n", ZSTD_versionString());
 	return rp_buf_steal(&b);
 }
 
@@ -587,12 +586,12 @@ build_one(const struct rp_recipe *r, size_t idx, const char *pkgdir,
 	    "pkgtype=pkg"));
 	if (bp->pol != NULL && bp->repo != NULL &&
 	    rp_policy_repo_listed(bp->pol, bp->repo))
-		rp_sl_addown(&s.meta.xdata, rp_xprintf("%s=%s", PN_XDATA_ORIGIN,
+		rp_sl_addown(&s.meta.xdata, rp_xprintf("origin=%s",
 		    rp_policy_repo_kind(bp->pol, bp->repo) == RP_REPO_RECIPES ?
 		    "recipes" : "binary"));
 	if (bp->recipe_digest != NULL)
-		rp_sl_addown(&s.meta.xdata, rp_xprintf("%s=%s",
-		    PN_XDATA_RECIPE_DIGEST, bp->recipe_digest));
+		rp_sl_addown(&s.meta.xdata, rp_xprintf("recipedigest=%s",
+		    bp->recipe_digest));
 	s.sde = bp->sde;
 	if (pk->install != NULL) {
 		char *ip = rp_xprintf("%s/%s", r->dir, pk->install);
