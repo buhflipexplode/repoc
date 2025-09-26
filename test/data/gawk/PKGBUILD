@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: 0BSD
+# Copyright 2025 buhflipexplode
+#
+# The gawk recipe of the design note ("An example recipe"), for the extra
+# repository.  Only the metadata is used by the tests.
+pkgname=gawk
+pkgver=5.3.2
+pkgrel=1
+pkgdesc='GNU awk (an optional alternative to the awk of credere)'
+url='https://www.gnu.org/software/gawk/'
+arch='x86_64'
+license='GPL-3.0-or-later'
+depends='glibc'
+source='https://ftp.gnu.org/gnu/gawk/gawk-5.3.2.tar.xz'
+sha256sums='f8c3486509de705192138b00ef2c00bbbdd0e84c30d5c07d23fc73a9dc4cc9cc'
+
+build() {
+	cd "gawk-$pkgver" || return 1
+	./configure --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/lib \
+		--disable-extensions --without-readline --without-mpfr
+	make
+}
+
+package() {
+	cd "gawk-$pkgver" || return 1
+	make DESTDIR="$pkgdir" install
+	rm -f "$pkgdir/usr/bin/awk" "$pkgdir/usr/bin/gawkbug"
+	rm -rf "$pkgdir/etc/profile.d" "$pkgdir/usr/share/info"
+	install -Dm644 COPYING "$pkgdir/usr/share/licenses/$pkgname/COPYING"
+}

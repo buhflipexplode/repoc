@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: 0BSD
+# Copyright 2025 buhflipexplode
+#
+# The probe recipe of the design note (probe B:4) in the string form of a
+# recipe: the variables of the PKGBUILD of the probe, with strings in place of
+# arrays.  The file trees of the two packages are made by test/s_oracle.sh.
+pkgname='probe probe-extra'
+pkgbase=probe
+pkgver=1.2.3
+pkgrel=4
+epoch=2
+pkgdesc='Probe package'
+arch=x86_64
+url='https://example.org/'
+license='MIT AND ISC
+LicenseRef-Foo'
+groups='grp1 grp2'
+depends='glibc>=2.30 libz.so=1-64 sh'
+makedepends=cmake
+checkdepends=check
+optdepends='foo: for foo support
+bar'
+provides='probe-virt=1.0 libprobe.so=1-64'
+conflicts='probe-old<1.0'
+replaces=probe-older
+backup=etc/probe.conf
+options='!strip !debug !docs'
+install=probe.install
+PENDING_NAME_override_pkgdesc_probe_extra='Probe extra split'
+PENDING_NAME_override_depends_probe_extra=probe
+PENDING_NAME_override_license_probe_extra=BSD-2-Clause
+PENDING_NAME_override_backup_probe_extra=''
+build() { :; }
+package_probe() { :; }
+package_probe_extra() { :; }

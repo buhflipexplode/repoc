@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: 0BSD
+# Copyright 2025 buhflipexplode
+#
+# A stand-in for the credere-diff package of ADR 0039: the license of the
+# programs with the notices of ADR 0026.  The tests build it from a tree with
+# and without the notice files.
+pkgname=credere-diff
+pkgver=1.0
+pkgrel=1
+pkgdesc='diff, diff3 and patch'
+arch=x86_64
+license='BSD-3-Clause
+BSD-1-Clause
+LicenseRef-PENDING-NAME-Caldera'
+package() { :; }

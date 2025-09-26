@@ -1,0 +1,34 @@
+pkgbase = probe
+	pkgdesc = Probe package
+	pkgver = 1.2.3
+	pkgrel = 4
+	epoch = 2
+	url = https://example.org/
+	install = probe.install
+	arch = x86_64
+	groups = grp1
+	groups = grp2
+	license = MIT AND ISC
+	license = LicenseRef-Foo
+	checkdepends = check
+	makedepends = cmake
+	depends = glibc>=2.30
+	depends = libz.so=1-64
+	depends = sh
+	optdepends = foo: for foo support
+	optdepends = bar
+	provides = probe-virt=1.0
+	provides = libprobe.so=1-64
+	conflicts = probe-old<1.0
+	replaces = probe-older
+	options = !strip
+	options = !debug
+	options = !docs
+	backup = etc/probe.conf
+
+pkgname = probe
+
+pkgname = probe-extra
+	pkgdesc = Probe extra split
+	license = BSD-2-Clause
+	depends = probe
