@@ -12,7 +12,8 @@
 #include "cli.h"
 #include "cmdcommon.h"
 #include "kv.h"
-#include "pending.h"
+#include "lint.h"
+#include "pkg.h"
 
 int
 rp_cmd_load_conf(const char *path, struct rp_conf *c, struct rp_err *e)
@@ -42,8 +43,8 @@ rp_cmd_load_policy(const struct rp_conf *c, const char *override,
 		path = rp_xstrdup(c->policy_file);
 		explicit_path = 1;
 	} else {
-		path = rp_xprintf("%s/%s", RP_DEFAULT_POLICY_DIR,
-		    PN_POLICY_FILE_NAME);
+		path = rp_xprintf("%s/license-policy.conf",
+		    RP_DEFAULT_POLICY_DIR);
 	}
 	if (!explicit_path && access(path, R_OK) != 0) {
 		free(path);
@@ -59,13 +60,13 @@ rp_cmd_load_policy(const struct rp_conf *c, const char *override,
 int
 rp_cmd_sandbox_ok(const struct rp_conf *c, struct rp_err *e)
 {
-	if (c->sandbox != NULL && strcmp(c->sandbox, PN_SANDBOX_CURRENT) == 0)
+	if (c->sandbox != NULL && strcmp(c->sandbox, "current") == 0)
 		return 0;
 	if (c->sandbox == NULL)
-		return rp_err_set(e, RP_E_BUILD, PN_CONF_SANDBOX,
+		return rp_err_set(e, RP_E_BUILD, "Sandbox",
 		    "evaluating a recipe runs its code; set %s to %s only "
 		    "when repoc already runs inside the build sandbox",
-		    PN_CONF_SANDBOX, PN_SANDBOX_CURRENT);
+		    "Sandbox", "current");
 	return rp_err_set(e, RP_E_BUILD, c->sandbox,
 	    "this sandbox backend belongs to work item W6 and is not "
 	    "available");
@@ -154,4 +155,37 @@ rp_cmd_repo_of_dir(const char *dir)
 	res = rp_xstrdup(rp_basename(up));
 	free(up);
 	return res;
+}
+
+/* head reader for notice checks on a package read from a file */
+int
+rp_cmd_head_pkg(void *ctx, const struct rp_ent *x, char **data, size_t *len)
+{
+	size_t l;
+	const char *h = rp_pkgfile_head(ctx, x->path, &l);
+
+	if (h == NULL)
+		return -1;
+	*data = rp_xstrndup(h, l);
+	*len = l;
+	return 0;
+}
+
+int
+rp_cmd_keep_cb(void *ctx, const char *path)
+{
+	return ctx != NULL && rp_lint_wants_head_any(ctx, path);
+}
+
+const char *
+rp_cmd_repo_from_db(const char *path, char *buf, size_t n)
+{
+	const char *b = rp_basename(path), *dot = strstr(b, ".db");
+	size_t l = dot != NULL ? (size_t)(dot - b) : strlen(b);
+
+	if (l >= n)
+		l = n - 1;
+	memcpy(buf, b, l);
+	buf[l] = '\0';
+	return buf;
 }

@@ -2,7 +2,8 @@
 /* Copyright 2025 buhflipexplode */
 /*
  * repoc-build: in work item W5 it evaluates a recipe (--printsrcinfo,
- * --packagelist) and packages a prepared tree.  The build driver and the
+ * --packagelist) and runs the finalize step of the worker (--worker TREE)
+ * on a tree that the package functions have filled.  The build driver and the
  * sandbox belong to work item W6; the options that need them are refused.
  */
 #include "posix.h"
@@ -17,18 +18,17 @@
 #include "cli.h"
 #include "cmdcommon.h"
 #include "finalize.h"
-#include "pending.h"
 #include "version.h"
 
 enum {
-	B_DIR = 1, B_PRINTSRCINFO, B_PACKAGELIST, B_PREPARED, B_CONFIG,
+	B_DIR = 1, B_PRINTSRCINFO, B_PACKAGELIST, B_WORKER, B_CONFIG,
 	B_POLICY, B_DBPATH, B_FORCE, B_VERSION, B_HELP, B_QUIET, B_OWNER,
 	B_QUIET_IGNORED, B_NEEDS_DRIVER
 };
 
 struct opts {
 	const char *dir;
-	const char *prepared;
+	const char *worker;
 	const char *config;
 	const char *policy;
 	const char *dbpath;
@@ -41,7 +41,7 @@ static const struct rp_opt defs[] = {
 	{ "dir", 'D', 1, B_DIR },
 	{ "printsrcinfo", 0, 0, B_PRINTSRCINFO },
 	{ "packagelist", 0, 0, B_PACKAGELIST },
-	{ PN_OPT_PREPARED, 0, 1, B_PREPARED },
+	{ "worker", 0, 1, B_WORKER },
 	{ "config", 0, 1, B_CONFIG },
 	{ "policy", 0, 1, B_POLICY },
 	{ "dbpath", 'b', 1, B_DBPATH },
@@ -95,8 +95,8 @@ on_opt(int id, const char *arg, void *ctx, struct rp_err *e)
 	case B_PACKAGELIST:
 		o->packagelist = 1;
 		break;
-	case B_PREPARED:
-		o->prepared = arg;
+	case B_WORKER:
+		o->worker = arg;
 		break;
 	case B_CONFIG:
 		o->config = arg;
@@ -134,11 +134,10 @@ usage(FILE *f)
 {
 	fprintf(f,
 	    "usage: repoc-build [-D dir] --printsrcinfo | --packagelist\n"
-	    "       repoc-build [-D dir] --%s TREE [-f] [--config FILE] "
+	    "       repoc-build [-D dir] --worker TREE [-f] [--config FILE] "
 	    "[--policy FILE] [-b DBPATH]\n"
 	    "TREE holds one directory per package of the recipe, named after the "
-	    "package.\nSOURCE_DATE_EPOCH sets the time of the package.\n",
-	    PN_OPT_PREPARED);
+	    "package.\nSOURCE_DATE_EPOCH sets the time of the package.\n");
 }
 
 int
@@ -177,7 +176,7 @@ main(int argc, char **argv)
 		rp_cli_errorf("unexpected argument \"%s\"", ops.v[0]);
 		return 2;
 	}
-	if (!o.printsrcinfo && !o.packagelist && o.prepared == NULL) {
+	if (!o.printsrcinfo && !o.packagelist && o.worker == NULL) {
 		usage(stderr);
 		return 2;
 	}
@@ -217,7 +216,7 @@ main(int argc, char **argv)
 		return 0;
 	}
 
-	/* package a prepared tree */
+	/* the finalize step of the worker, on a prepared tree */
 	rp_policy_init(&pol);
 	if (rp_cmd_load_policy(&conf, o.policy, &pol, &loaded, &e) != 0) {
 		rp_cli_error(&e);
@@ -288,7 +287,7 @@ main(int argc, char **argv)
 	}
 	rp_sl_init(&outfiles);
 	rp_sl_init(&warns);
-	rc = rp_build_all(&r, o.prepared, outdir, &bp, &outfiles, &warns, &e);
+	rc = rp_build_all(&r, o.worker, outdir, &bp, &outfiles, &warns, &e);
 	for (i = 0; i < warns.n; i++)
 		rp_cli_warn("%s", warns.v[i]);
 	if (rc != 0) {
