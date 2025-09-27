@@ -13,14 +13,15 @@ when they exit.
 Test programs
 =============
 
-``make check`` builds ``repoc``, ``repoc-build`` and the test programs, and
+``make check`` builds ``repoc``, ``repoc-build``, ``repoc-lint``,
+``repoc-compare`` and the test programs, and
 runs ``test/run.sh``, which runs every ``test/t_*`` binary and every
 ``test/s_*.sh`` script. Environment:
 
 ``REPOC_BUILD``
    The directory with the built tree (default: the parent of ``test/``).
 ``REPOC_POLICY``
-   The policy file for the tests (default ``data/PENDING_NAME_policy_file``).
+   The policy file for the tests (default ``data/license-policy.conf``).
 ``REPOC_ORACLE``
    A directory with oracle data (see below). Tests that need it print nothing
    and skip without it.
@@ -75,9 +76,9 @@ runs ``test/run.sh``, which runs every ``test/t_*`` binary and every
        configuration, harness-record, ownership, version, gzip and package
        parsers.
    * - ``s_cli.sh``
-     - 84 tests of the two programs: exit statuses, ``--printsrcinfo``,
-       packaging twice with equal bytes, the ownership table, the options of the finalize step, ``-Qk``, the license check
-       (``core``, ``extra``, allow-list, notices, closure), the comparison.
+     - The tests of the four programs: exit statuses, ``--printsrcinfo``,
+       packaging twice with equal bytes, the ownership table, the options of the finalize step, ``-Qk``, ``repoc-lint``
+       (``core``, ``extra``, allow-list, notices, closure), ``repoc-compare``.
 
 Oracle tests
 ============
@@ -109,7 +110,7 @@ Results of work item W5
 
 The runs are recorded under ``work/p4/w5/`` of the Curve research tree.
 
-* All unit tests and the 84 command-line tests pass in a plain build and in a
+* All unit tests and the 93 command-line tests pass in a plain build and in a
   build with ``-fsanitize=address,undefined``.
 * ``repoc -Qk`` accepts the 24 real Arch Linux packages and the two probe
   packages that ``makepkg`` built. Two of the real packages (``gcc``,
@@ -119,6 +120,6 @@ The runs are recorded under ``work/p4/w5/`` of the Curve research tree.
   installed trees equal those from ``makepkg``.
 * Two builds of each probe package, in separate containers with different host
   names, time zones, file times and process IDs, give byte-identical files, and
-  ``repoc <compare>`` reports them equal.
+  ``repoc-compare`` reports them equal.
 * The mutation fuzzing ran 60,000 mutations per target (20,000 for the package
   reader) under the sanitizers without a finding.

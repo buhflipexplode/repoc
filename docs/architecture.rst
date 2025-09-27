@@ -78,9 +78,9 @@ Modules
      - Read-only access to sync databases (used by the closure walk and tests).
    * - ``cli.c``, ``cmdcommon.c``
      - Option parser, diagnostics, exit status; configuration and policy
-       loading shared by the two programs.
+       loading shared by the programs.
    * - ``cmd/``
-     - ``repoc`` and ``repoc-build``.
+     - ``repoc``, ``repoc-build``, ``repoc-lint`` and ``repoc-compare``.
 
 The package writer
 ==================
@@ -129,11 +129,13 @@ NUL-separated records on file descriptor 3 (``V name value``, ``F name``,
 ``E``). It never runs a function of the recipe. Evaluating a recipe is code
 execution, so ``repoc`` and ``repoc-build`` evaluate only when the
 configuration says that the process already runs in the build sandbox
-(``src/pending.h``, ``PN_CONF_SANDBOX``). The sandbox backends are work item
-W6.
+(the key ``Sandbox`` with the value ``current``). The sandbox backends are work
+item W6.
 
 Per-package overrides of a split recipe are variables named
-``<prefix><variable>_<mapped package name>``; the prefix is pending.
+``override_<variable>_<mapped package name>``, for example
+``override_license_credere_diff``. The recipe variables ``ownership`` and
+``varying`` declare the owners of files and the files that vary between builds.
 
 License engine
 ==============
@@ -164,7 +166,7 @@ Deviations from the design
   no soname relations added to ``depend`` and ``provides``.
 * ``finalize.c``, ``lint.c``, ``closure.c`` and ``dbread.c`` are W7 modules in
   the design. They are here because the build, the license check of recipes
-  and packages, and the oracle tests need them.
+  and packages (``repoc-lint``), and the oracle tests need them.
 * The ``strip`` option is accepted but not applied (it needs the tools of the
   build image); a warning is printed. ``zipman``, ``docs``, ``libtool``,
   ``staticlibs``, ``emptydirs`` and ``purge`` are applied. ``staticlibs``
@@ -172,7 +174,7 @@ Deviations from the design
 * A recipe's function names are checked only when the shell can list its
   functions (``typeset +f``, which oksh has). Otherwise the phase names are
   looked up one by one.
-* ``repoc <compare>`` returns status 11 when the packages are equal in
+* ``repoc-compare`` returns status 11 when the packages are equal in
   everything but the bytes of the compressed file; the design does not give the
   number.
 * In a package of repoc a hard link would be stored as a second regular file

@@ -4,113 +4,112 @@
 Pending names
 =============
 
-The design (``docs/repoc-design.rst``, "Pending names") leaves some names to
-the owner. The code uses a temporary identifier that starts with
-``PENDING_NAME`` for each of them. None of these is a decision. They are all
-defined in ``src/pending.h``; a rename is a change there and in the test data
-and documents that quote the temporary spelling (``grep -r PENDING_NAME``
-lists them).
+The design (``docs/repoc-design.rst``, "Pending names") left some names to the
+owner. The owner has approved all of them except P6. This tree uses the
+approved names as plain strings; there is no temporary identifier left in the
+code or the tests.
 
-The names that the owner has approved are used as they are: ``repoc``,
-``repoc-build``, ``repoc-add``, ``repoc-remove``, ``repoc-key``,
-``curve-keyring``, ``.repocnew``, ``.repocsave``, ``LicenseRef-Public-Domain``
-and the pacman letter options. The conventional names of the design
-(``repoc.conf``, ``var/lib/repoc/``, ``PKGBUILD``, ``.PKGINFO`` and the others)
-are used as written.
+Still pending
+=============
 
 .. list-table::
    :header-rows: 1
-   :widths: 6 28 28 38
+   :widths: 6 40 54
 
    * - Label
-     - Temporary identifier
-     - What it names
+     - What needs a name
      - Precedent in the design
-   * - P3
-     - ``PENDING_NAME_compare`` (operation)
-     - The operation that compares two packages.
-     - None in pacman. ``diffoscope`` (recalled).
-   * - P4
-     - ``PENDING_NAME_license_check`` (operation)
-     - The license check of recipes, packages and databases.
-     - None in pacman. ``namcap``, ``lintian``, ``rpmlint``, ``reuse lint``
-       (recalled).
-   * - P5a
-     - ``PENDING_NAME_ownership`` (recipe variable)
-     - The ownership declaration: lines ``<path-pattern> <uid>:<gid>
-       [<mode>]``, the last match wins.
-     - mtree has ``uid`` and ``gid`` keywords; xbps-src has ``make_dirs``
-       (recalled).
-   * - P5b
-     - ``PENDING_NAME_override_`` (variable prefix)
-     - Per-package overrides in a split recipe: the prefix, the variable name,
-       ``_`` and the mapped package name, for example
-       ``PENDING_NAME_override_license_credere_diff``. Variables: ``pkgdesc``,
-       ``url``, ``license``, ``depends``, ``optdepends``, ``provides``,
-       ``conflicts``, ``replaces``, ``backup``, ``groups``, ``install``.
-     - Arch assigns inside ``package_<name>()``; Alpine and Void use
-       subpackage functions (recalled).
-   * - P5c
-     - ``PENDING_NAME_varying_files`` (recipe variable)
-     - Files known to vary between builds (ADR 0034 item 5). Parsed and
-       checked as paths; the comparison takes the list as ``--vary`` options,
-       the build driver (W6) will hand it over.
-     - None known; ``diffoscope`` has ignore options.
    * - P6
-     - not used yet
      - The signature file magic and the keyring directory and file names
-       (``repoc-key`` and signatures are work item W7).
+       (``repoc-key`` and signatures are work item W7). Not used yet. When W7
+       needs them, it should start with temporary identifiers that begin with
+       ``PENDING_NAME``, so that ``grep -r PENDING_NAME`` finds them.
      - ``signify`` and ``minisign``; the layout of ``archlinux-keyring``
        (observed).
+
+Approved names
+==============
+
+Used as written, in the sources, the tests and the documents.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 6 34 60
+
+   * - Label
+     - Name
+     - What it names
+   * - P3
+     - ``repoc-compare`` (program)
+     - Compares two packages. Its own ``src/cmd/compare_main.c`` and Makefile
+       target, like ``repoc-build``. Status 0: equal; 1: different; 11: only
+       the compressed bytes differ.
+   * - P4
+     - ``repoc-lint`` (program)
+     - The license check of recipes, packages and databases
+       (``src/cmd/lint_main.c``). The checks themselves are in the library
+       modules ``lint.c``, ``policy.c`` and ``closure.c``.
+   * - P5a
+     - ``ownership`` (recipe variable)
+     - The ownership declaration: lines ``<path-pattern> <uid>:<gid>
+       [<mode>]``, the last match wins.
+   * - P5b
+     - ``override_`` (variable prefix)
+     - Per-package overrides in a split recipe: the prefix, the variable name,
+       ``_`` and the mapped package name, for example
+       ``override_license_credere_diff``. Variables: ``pkgdesc``, ``url``,
+       ``license``, ``depends``, ``optdepends``, ``provides``, ``conflicts``,
+       ``replaces``, ``backup``, ``groups``, ``install``.
+   * - P5c
+     - ``varying`` (recipe variable)
+     - Files known to vary between builds (ADR 0034 item 5). Parsed and
+       checked as paths; ``repoc-compare`` takes the list as ``--vary``
+       options, the build driver (W6) will hand it over.
    * - P7
-     - ``PENDING_NAME_AllowLicense`` (configuration key)
+     - ``AllowLicense`` (configuration key)
      - The license allow-list: atom patterns with ``*``, repeated or
        space-separated.
-     - Gentoo ``ACCEPT_LICENSE``; Nix ``allowUnfreePredicate`` (recalled).
    * - P8
-     - ``PENDING_NAME_policy_file`` (file name),
-       ``PENDING_NAME_PolicyFile`` (configuration key)
-     - The policy file name (default location
-       ``/usr/share/repoc/<name>``) and the key that overrides its path. The
-       draft is ``data/PENDING_NAME_policy_file``.
-     - Gentoo ``license_groups`` (recalled).
+     - ``/usr/share/repoc/license-policy.conf`` (file),
+       ``PolicyFile`` (configuration key)
+     - The policy file (the draft is ``data/license-policy.conf``) and the key
+       that overrides its path.
    * - P9
-     - ``PENDING_NAME_Sandbox``, ``PENDING_NAME_BuildImage``,
-       ``PENDING_NAME_BuildCpus``, ``PENDING_NAME_BuildMemory``,
-       ``PENDING_NAME_BuildPids``, ``PENDING_NAME_BuildTimeout``
-       (configuration keys), ``PENDING_NAME_sandbox_current`` (a value)
+     - ``Sandbox``, ``BuildImage``, ``BuildCpus``, ``BuildMemory``,
+       ``BuildPids``, ``BuildTimeout`` (configuration keys); ``current`` (a
+       value of ``Sandbox``)
      - The sandbox backend, the build image and the limits. This tree reads
-       and stores them; only the value ``PENDING_NAME_sandbox_current`` (the
-       recipe runs in the process tree of ``repoc``, because that is already
-       the sandbox) has an effect. The other backends are W6.
-     - The podman flags ``--cpus``, ``--memory``, ``--pids-limit`` and
-       ``--timeout``.
+       and stores them; only the value ``current`` (the recipe runs in the
+       process tree of ``repoc``, because that is already the sandbox) has an
+       effect. The other backends are W6.
    * - P10
-     - ``PENDING_NAME_xdata_origin``, ``PENDING_NAME_xdata_recipe_digest``
-       (``xdata`` keys of ``.PKGINFO``);
-       ``PENDING_NAME_buildinfo_image``, ``PENDING_NAME_buildinfo_libarchive``,
-       ``PENDING_NAME_buildinfo_zstd`` (``.BUILDINFO`` keys)
+     - ``origin``, ``recipedigest`` (``xdata`` keys of ``.PKGINFO``);
+       ``buildimage``, ``libarchive``, ``zstd`` (``.BUILDINFO`` keys)
      - The repository kind that a package was built for (written when the
        policy lists the repository), the digest of the recipe archive (written
        when the caller gives it), the digest of the build image (when given),
        and the versions of libarchive and zstd.
-     - ``xdata = pkgtype=...`` and the ``.BUILDINFO`` keys of makepkg.
    * - P11
-     - ``PENDING_NAME_worker`` (operation, defined, not used),
-       ``PENDING_NAME_prepared`` (option of ``repoc-build``)
-     - The internal worker operation; the option that points
-       ``repoc-build`` at a prepared tree, which stands in for the worker in
-       this work item.
-     - None observed.
+     - ``repoc-build --worker`` (option)
+     - The internal worker operation. In this tree it is the finalize step on
+       a prepared tree: ``repoc-build --worker TREE``. The option that W5
+       first called "prepared" was the same thing, and is folded into it.
+       The sandbox and the rest of the worker are W6.
    * - P13
-     - ``LicenseRef-PENDING-NAME-Lucent``, ``LicenseRef-PENDING-NAME-Caldera``
-     - The license identifiers of the Lucent awk notice (ADR 0014) and of the
-       Caldera notice (ADR 0026). Only letters, digits, ``.`` and ``-`` are
-       allowed in an identifier, so the spelling differs from the others.
-     - ``LicenseRef-<idstring>``; SPDX has ``Caldera`` and
-       ``Caldera-no-preamble``, and no identifier for the Lucent notice.
+     - ``Caldera-no-preamble`` (an SPDX identifier, not a ``LicenseRef``);
+       ``LicenseRef-Lucent-awk``
+     - The license identifiers of the Caldera notice (ADR 0026) and of the
+       Lucent awk notice (ADR 0014). The license engine has no built-in list of
+       SPDX identifiers (it checks the syntax of an identifier and compares
+       atoms with the policy file), so ``Caldera-no-preamble`` needs no entry.
    * - P14
-     - ``PENDING_NAME_validation_sig`` (defined, not used)
-     - The ``%VALIDATION%`` value for a verified Ed25519 signature (local
-       database, work item W8).
-     - pacman writes ``pgp`` and ``none``.
+     - ``ed25519`` (the ``%VALIDATION%`` value)
+     - The value for a verified Ed25519 signature in the local database (work
+       item W8). Not used yet.
+
+The other names that the owner approved earlier are ``repoc``, ``repoc-build``,
+``repoc-add``, ``repoc-remove``, ``repoc-key``, ``curve-keyring``,
+``.repocnew``, ``.repocsave``, ``LicenseRef-Public-Domain`` and the pacman
+letter options. The conventional names of the design (``repoc.conf``,
+``var/lib/repoc/``, ``PKGBUILD``, ``.PKGINFO`` and the others) are used as
+written.

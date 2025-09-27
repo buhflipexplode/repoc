@@ -28,25 +28,25 @@ What works
    * - ``repoc -Qk <file>...``
      - Verifies package files: structure, ``.PKGINFO``, ``.MTREE`` against the
        content, sizes, paths. Reads packages of Arch Linux as well.
-   * - ``repoc <license-check>``
+   * - ``repoc-lint``
      - Checks recipes and package files against the policy file: verdicts,
        notices, the license table, and with ``--closure`` the closure walk
        against databases.
-   * - ``repoc <compare>``
+   * - ``repoc-compare``
      - Compares two packages (reproducibility check).
    * - ``repoc-build --printsrcinfo``, ``--packagelist``
      - Evaluates a recipe and prints it.
-   * - ``repoc-build --<prepared> TREE``
-     - Packages a prepared tree (the result of the package functions) into
-       reproducible packages. The build driver that fetches sources, enters a
+   * - ``repoc-build --worker TREE``
+     - The finalize step of the worker: packages a prepared tree (the result
+       of the package functions) into reproducible packages. The build driver that fetches sources, enters a
        sandbox and runs the phases is work item W6.
    * - ``repoc -S``, ``-U``, ``-R``, ``-F``, ``-D``, ``-T``, other ``-Q``
      - Not implemented (work items W7 and W8).
 
-The operation, option, variable and file names in angle brackets or starting
-with ``PENDING_NAME`` are temporary identifiers. The owner has not chosen the
-final names. ``docs/pending-names.rst`` lists them, and ``src/pending.h`` is
-the one place that defines them.
+The owner has approved every name that this tree uses except one group: the
+signature file magic and the keyring names (P6), which belong to work item W7
+and are not used yet. ``docs/pending-names.rst`` lists what is still pending and
+the names that were approved.
 
 Building
 ========
@@ -56,7 +56,7 @@ libarchive, libzstd, zlib and libcrypto (OpenSSL). Nothing else is linked.
 
 .. code-block:: sh
 
-   make              # repoc, repoc-build, librepoc.a
+   make              # repoc, repoc-build, repoc-lint, repoc-compare, librepoc.a
    make check        # builds and runs every test
    make clean && make check CFLAGS='-g -O1 -fsanitize=address,undefined'
 
@@ -68,17 +68,17 @@ Layout
 ``src/``
    The library modules (``util``, ``vercmp``, ``kv``, ``mtree``, ``spdx``,
    ``policy``, ``conf``, ``meta``, ``pkg``, ``recipe``, ``closure``,
-   ``lint``, ``compare``, ``finalize``, ``dbread``, ``cli``) and
-   ``pending.h``.
+   ``lint``, ``compare``, ``finalize``, ``dbread``, ``cli``).
 ``src/cmd/``
-   The two programs.
+   The four programs: ``repoc``, ``repoc-build``, ``repoc-lint`` and
+   ``repoc-compare``.
 ``src/sh/``
    The recipe harness, a shell file that the build turns into a C string.
 ``test/``
    Unit tests (``t_*.c``), command-line tests (``s_*.sh``), and the oracle
    scripts in ``test/oracle/``.
 ``data/``
-   The draft of the policy file.
+   The draft of the policy file (``license-policy.conf``).
 ``docs/``
    Architecture, testing, clean-room record and the list of pending names.
 
