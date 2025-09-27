@@ -60,7 +60,7 @@ pacman --root $M --dbpath $M/var/lib/pacman --noconfirm --noscriptlet -U -dd /tm
 if diff /tmp/tree-ref.txt /tmp/tree-repoc.txt > /tmp/tree.diff; then ok "the installed trees are equal"; else bad "installed trees differ"; cat /tmp/tree.diff; fi
 # .PKGINFO
 for p in probe probe-extra; do
-	bsdtar -xOf /tmp/$p-2:1.2.3-4-x86_64.pkg.tar.zst .PKGINFO | grep -v '^#' | grep -v '^xdata = PENDING_NAME' | grep -v '^packager = ' > /tmp/pi-repoc-$p.txt
+	bsdtar -xOf /tmp/$p-2:1.2.3-4-x86_64.pkg.tar.zst .PKGINFO | grep -v '^#' | grep -v '^xdata = origin=' | grep -v '^xdata = recipedigest=' | grep -v '^packager = ' > /tmp/pi-repoc-$p.txt
 	r=/tmp/ref-$p.pkg.tar.zst
 	bsdtar -xOf $r .PKGINFO | grep -v '^#' | grep -v '^packager = ' > /tmp/pi-ref-$p.txt
 	# the recipe of repoc gives probe-extra no backup file (the files named by

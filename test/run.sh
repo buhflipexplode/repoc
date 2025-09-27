@@ -11,7 +11,7 @@
 here=$(cd "$(dirname "$0")" && pwd)
 REPOC_BUILD=${REPOC_BUILD:-$(dirname "$here")}
 REPOC_DATA=${REPOC_DATA:-$here/data}
-REPOC_POLICY=${REPOC_POLICY:-$(dirname "$here")/data/PENDING_NAME_policy_file}
+REPOC_POLICY=${REPOC_POLICY:-$(dirname "$here")/data/license-policy.conf}
 if [ -n "${REPOC_ORACLE:-}" ] && [ -f "$REPOC_ORACLE/vercmp-corpus.txt" ]; then
 	REPOC_VERCMP_CORPUS=$REPOC_ORACLE/vercmp-corpus.txt
 	export REPOC_VERCMP_CORPUS

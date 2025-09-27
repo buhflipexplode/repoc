@@ -26,10 +26,10 @@ replaces=probe-older
 backup=etc/probe.conf
 options='!strip !debug !docs'
 install=probe.install
-PENDING_NAME_override_pkgdesc_probe_extra='Probe extra split'
-PENDING_NAME_override_depends_probe_extra=probe
-PENDING_NAME_override_license_probe_extra=BSD-2-Clause
-PENDING_NAME_override_backup_probe_extra=''
+override_pkgdesc_probe_extra='Probe extra split'
+override_depends_probe_extra=probe
+override_license_probe_extra=BSD-2-Clause
+override_backup_probe_extra=''
 build() { :; }
 package_probe() { :; }
 package_probe_extra() { :; }

@@ -11,6 +11,8 @@ POLICY=${REPOC_POLICY:?}
 T=$(mktemp -d /tmp/rp-s-cli-XXXXXX)
 REPOC=$BUILD/repoc
 RBUILD=$BUILD/repoc-build
+RLINT=$BUILD/repoc-lint
+RCOMPARE=$BUILD/repoc-compare
 n=0; f=0
 ok() { n=$((n+1)); echo "ok - $1"; }
 bad() { n=$((n+1)); f=$((f+1)); echo "not ok - $1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/    /'; }
@@ -26,28 +28,28 @@ has() { # DESC FILE PATTERN
 
 cat > "$T/repoc.conf" <<CONF
 [options]
-PENDING_NAME_Sandbox = PENDING_NAME_sandbox_current
-PENDING_NAME_PolicyFile = $POLICY
+Sandbox = current
+PolicyFile = $POLICY
 [build]
 PKGDEST = $T/out-pkgs
 CONF
 cat > "$T/allow.conf" <<CONF
 [options]
-PENDING_NAME_Sandbox = PENDING_NAME_sandbox_current
-PENDING_NAME_PolicyFile = $POLICY
-PENDING_NAME_AllowLicense = GPL-3.0-or-later
+Sandbox = current
+PolicyFile = $POLICY
+AllowLicense = GPL-3.0-or-later
 CONF
 cat > "$T/build.conf" <<CONF
 [options]
-PENDING_NAME_Sandbox = PENDING_NAME_sandbox_current
-PENDING_NAME_PolicyFile = $POLICY
-PENDING_NAME_AllowLicense = *
+Sandbox = current
+PolicyFile = $POLICY
+AllowLicense = *
 [build]
 PKGDEST = $T/out-pkgs
 CONF
 cat > "$T/nosandbox.conf" <<CONF
 [options]
-PENDING_NAME_PolicyFile = $POLICY
+PolicyFile = $POLICY
 CONF
 
 # ---- basics
@@ -57,6 +59,15 @@ status "repoc -h" 0 "$REPOC" -h
 status "repoc without an operation" 2 "$REPOC"
 status "repoc with an unknown option" 2 "$REPOC" --nosuchoption
 status "repoc with an unknown operation" 2 "$REPOC" nosuchop
+status "repoc does not offer the license check" 2 "$REPOC" repoc-lint
+status "repoc-lint -V" 0 "$RLINT" -V
+has "repoc-lint -V prints the version" "$T/out" "^repoc-lint "
+status "repoc-lint -h" 0 "$RLINT" -h
+status "repoc-lint with an unknown option" 2 "$RLINT" --nosuchoption
+status "repoc-compare -V" 0 "$RCOMPARE" -V
+has "repoc-compare -V prints the version" "$T/out" "^repoc-compare "
+status "repoc-compare -h" 0 "$RCOMPARE" -h
+status "repoc-compare with an unknown option" 2 "$RCOMPARE" --nosuchoption
 status "repoc -S is not available yet" 1 "$REPOC" -S foo
 status "repoc-build -V" 0 "$RBUILD" -V
 status "repoc-build without a mode" 2 "$RBUILD"
@@ -80,18 +91,18 @@ mkdir -p "$T/extra/probe" "$T/core/probe"; cp "$HERE/data/probe/PKGBUILD" "$HERE
 sh "$HERE/oracle/probe-trees.sh" "$T/tree1" 1500000000
 sh "$HERE/oracle/probe-trees.sh" "$T/tree2" 1600000000
 export SOURCE_DATE_EPOCH=1700000000
-status "repoc-build packages the prepared tree" 0 "$RBUILD" --config "$T/build.conf" -D "$T/extra/probe" --PENDING_NAME_prepared "$T/tree1"
+status "repoc-build packages the prepared tree" 0 "$RBUILD" --config "$T/build.conf" -D "$T/extra/probe" --worker "$T/tree1"
 mkdir -p "$T/second"
 sed "s|$T/out-pkgs|$T/second|" "$T/build.conf" > "$T/repoc2.conf"
-(cd "$T" && status "a second build, other tree times, another directory" 0 "$RBUILD" --config "$T/repoc2.conf" -D "$T/extra/probe" --PENDING_NAME_prepared "$T/tree2")
+(cd "$T" && status "a second build, other tree times, another directory" 0 "$RBUILD" --config "$T/repoc2.conf" -D "$T/extra/probe" --worker "$T/tree2")
 for p in probe-2:1.2.3-4-x86_64.pkg.tar.zst probe-extra-2:1.2.3-4-x86_64.pkg.tar.zst; do
 	a=$(sha256sum "$T/out-pkgs/$p" | cut -d' ' -f1); b=$(sha256sum "$T/second/$p" | cut -d' ' -f1)
 	if [ -n "$a" ] && [ "$a" = "$b" ]; then ok "two builds of $p are byte-identical"; else bad "builds of $p differ ($a $b)"; fi
-	status "repoc compare finds $p equal" 0 "$REPOC" PENDING_NAME_compare "$T/out-pkgs/$p" "$T/second/$p"
+	status "repoc-compare finds $p equal" 0 "$RCOMPARE" "$T/out-pkgs/$p" "$T/second/$p"
 done
-status "the package exists: refused without -f" 1 "$RBUILD" --config "$T/build.conf" -D "$T/extra/probe" --PENDING_NAME_prepared "$T/tree1"
-status "-f overwrites" 0 "$RBUILD" --config "$T/build.conf" -D "$T/extra/probe" --PENDING_NAME_prepared "$T/tree1" -f
-status "a missing prepared directory" 8 "$RBUILD" --config "$T/build.conf" -D "$T/extra/probe" --PENDING_NAME_prepared "$T/nonexistent" -f
+status "the package exists: refused without -f" 1 "$RBUILD" --config "$T/build.conf" -D "$T/extra/probe" --worker "$T/tree1"
+status "-f overwrites" 0 "$RBUILD" --config "$T/build.conf" -D "$T/extra/probe" --worker "$T/tree1" -f
+status "a missing prepared directory" 8 "$RBUILD" --config "$T/build.conf" -D "$T/extra/probe" --worker "$T/nonexistent" -f
 
 # ---- -Qk
 P1=$T/out-pkgs/probe-2:1.2.3-4-x86_64.pkg.tar.zst
@@ -106,11 +117,11 @@ status "repoc -Qk: the first failure decides, every file is reported" 5 "$REPOC"
 has "the good file after a bad one is still checked" "$T/out" "probe 2:1.2.3-4"
 
 # ---- compare
-status "compare: different packages" 1 "$REPOC" PENDING_NAME_compare "$P1" "$T/out-pkgs/probe-extra-2:1.2.3-4-x86_64.pkg.tar.zst"
+status "repoc-compare: different packages" 1 "$RCOMPARE" "$P1" "$T/out-pkgs/probe-extra-2:1.2.3-4-x86_64.pkg.tar.zst"
 mkdir -p "$T/rez"
 (cd "$T" && bsdtar -cf "$T/rez/probe-2:1.2.3-4-x86_64.pkg.tar.zst" --zstd --options zstd:compression-level=3 "@$P1")
-status "compare: only the compressed bytes differ" 11 "$REPOC" PENDING_NAME_compare "$P1" "$T/rez/probe-2:1.2.3-4-x86_64.pkg.tar.zst"
-status "compare needs two files" 2 "$REPOC" PENDING_NAME_compare "$P1"
+status "repoc-compare: only the compressed bytes differ" 11 "$RCOMPARE" "$P1" "$T/rez/probe-2:1.2.3-4-x86_64.pkg.tar.zst"
+status "compare needs two files" 2 "$RCOMPARE" "$P1"
 
 
 # ---- ownership without fakeroot: the table decides, not the file system
@@ -121,14 +132,14 @@ pkgver=1
 pkgrel=1
 arch=x86_64
 license=MIT
-PENDING_NAME_ownership='var/lib/own 0:5 750
+ownership='var/lib/own 0:5 750
 usr/bin/* 7:8 4755
 usr/bin/plain 0:0'
 package() { :; }
 RECIPE
 echo x > "$T/own-tree/own/usr/bin/prog"; echo y > "$T/own-tree/own/usr/bin/plain"
 echo MIT > "$T/own-tree/own/usr/share/licenses/own/LICENSE"
-status "a recipe with an ownership declaration builds" 0 "$RBUILD" --config "$T/repoc.conf" -D "$T/core/own" --PENDING_NAME_prepared "$T/own-tree"
+status "a recipe with an ownership declaration builds" 0 "$RBUILD" --config "$T/repoc.conf" -D "$T/core/own" --worker "$T/own-tree"
 OWN=$T/out-pkgs/own-1-1-x86_64.pkg.tar.zst
 bsdtar -tvf "$OWN" > "$T/own.list"
 has "a file gets the owner of the table (numeric, no names)" "$T/own.list" "^-rwsr-xr-x  0 7 *8 .* usr/bin/prog"
@@ -157,7 +168,7 @@ echo only-static > "$O/usr/lib/liby.a"
 echo man > "$O/usr/share/man/man1/opts.1"; ln -s opts.1 "$O/usr/share/man/man1/opts-alias.1"
 echo dir > "$O/usr/share/info/dir"; echo pod > "$O/usr/lib/perl5/x.pod"; echo pl > "$O/usr/lib/perl5/keep.pl"
 echo MIT > "$O/usr/share/licenses/opts/LICENSE"
-status "a recipe with options builds" 0 "$RBUILD" --config "$T/repoc.conf" -D "$T/core/opts" --PENDING_NAME_prepared "$T/opts-tree"
+status "a recipe with options builds" 0 "$RBUILD" --config "$T/repoc.conf" -D "$T/core/opts" --worker "$T/opts-tree"
 bsdtar -tf "$T/out-pkgs/opts-1-1-x86_64.pkg.tar.zst" > "$T/opts.list"
 for gone in usr/share/doc/ usr/lib/libx.la usr/lib/libx.a usr/empty/ usr/share/man/man1/opts.1$ usr/share/info/dir usr/lib/perl5/x.pod; do
 	if grep -q "$gone" "$T/opts.list"; then bad "removed by an option: $gone"; else ok "removed by an option: $gone"; fi
@@ -171,48 +182,48 @@ bsdtar -xOf "$T/out-pkgs/opts-1-1-x86_64.pkg.tar.zst" usr/share/man/man1/opts.1.
 has "the warning about strip" "$T/err" "strip" 
 
 # ---- the license check
-status "license check: probe in core (LicenseRef-Foo is unknown)" 6 "$REPOC" PENDING_NAME_license_check --config "$T/repoc.conf" "$T/core/probe"
+status "repoc-lint: probe in core (LicenseRef-Foo is unknown)" 6 "$RLINT" --config "$T/repoc.conf" "$T/core/probe"
 has "the refusal names the atom" "$T/err" "LicenseRef-Foo"
-status "license check: probe in extra with the allow-list *" 0 "$REPOC" PENDING_NAME_license_check --config "$T/build.conf" "$T/extra/probe"
+status "repoc-lint: probe in extra with the allow-list *" 0 "$RLINT" --config "$T/build.conf" "$T/extra/probe"
 mkdir -p "$T/extra"; cp -R "$HERE/data/gawk" "$T/extra/gawk"
-status "license check: gawk in extra, no allow-list" 6 "$REPOC" PENDING_NAME_license_check --config "$T/repoc.conf" "$T/extra/gawk"
+status "repoc-lint: gawk in extra, no allow-list" 6 "$RLINT" --config "$T/repoc.conf" "$T/extra/gawk"
 has "gawk is copyleft" "$T/err" "copyleft"
-status "license check: gawk in extra, allow-listed" 0 "$REPOC" PENDING_NAME_license_check --config "$T/allow.conf" --table "$T/extra/gawk"
+status "repoc-lint: gawk in extra, allow-listed" 0 "$RLINT" --config "$T/allow.conf" --table "$T/extra/gawk"
 has "the table shows the allow-list" "$T/out" "allowed by allow-list: GPL-3.0-or-later"
-status "license check: gawk in core, the allow-list does not apply" 6 "$REPOC" PENDING_NAME_license_check --config "$T/allow.conf" --repo core "$T/extra/gawk"
-status "license check: --machine" 0 "$REPOC" PENDING_NAME_license_check --config "$T/allow.conf" --machine "$T/extra/gawk"
+status "repoc-lint: gawk in core, the allow-list does not apply" 6 "$RLINT" --config "$T/allow.conf" --repo core "$T/extra/gawk"
+status "repoc-lint: --machine" 0 "$RLINT" --config "$T/allow.conf" --machine "$T/extra/gawk"
 has "the machine table is tab separated" "$T/out" "gawk	5.3.2-1	extra	GPL-3.0-or-later	allowed"
-status "license check: a missing target" 10 "$REPOC" PENDING_NAME_license_check --config "$T/repoc.conf" "$T/nonexistent"
-status "license check: no target" 2 "$REPOC" PENDING_NAME_license_check --config "$T/repoc.conf"
-status "license check: no policy file" 3 "$REPOC" PENDING_NAME_license_check --config "$T/nosandbox.conf" --policy /nonexistent/policy "$T/core/probe"
+status "repoc-lint: a missing target" 10 "$RLINT" --config "$T/repoc.conf" "$T/nonexistent"
+status "repoc-lint: no target" 2 "$RLINT" --config "$T/repoc.conf"
+status "repoc-lint: no policy file" 3 "$RLINT" --config "$T/nosandbox.conf" --policy /nonexistent/policy "$T/core/probe"
 # a package file: the notices of credere-diff (ADR 0039)
 mkdir -p "$T/core/credere-diff"; cp "$HERE/data/credere/PKGBUILD" "$T/core/credere-diff/"
 mkdir -p "$T/ct1/credere-diff/usr/bin"; echo prog > "$T/ct1/credere-diff/usr/bin/diff"
-status "building credere-diff without its notices is refused" 6 "$RBUILD" --config "$T/repoc.conf" -D "$T/core/credere-diff" --PENDING_NAME_prepared "$T/ct1"
+status "building credere-diff without its notices is refused" 6 "$RBUILD" --config "$T/repoc.conf" -D "$T/core/credere-diff" --worker "$T/ct1"
 has "the missing notice is named" "$T/err" "diffreg.notice"
 mkdir -p "$T/ct2/credere-diff/usr/bin" "$T/ct2/credere-diff/usr/share/licenses/credere-diff"
 echo prog > "$T/ct2/credere-diff/usr/bin/diff"
 echo "This product includes software developed or owned by Caldera International, Inc." > "$T/ct2/credere-diff/usr/share/licenses/credere-diff/diffreg.notice"
 echo "Copyright 1986, Larry Wall" > "$T/ct2/credere-diff/usr/share/licenses/credere-diff/patch.notice"
-status "credere-diff with its notices builds" 0 "$RBUILD" --config "$T/repoc.conf" -D "$T/core/credere-diff" --PENDING_NAME_prepared "$T/ct2"
+status "credere-diff with its notices builds" 0 "$RBUILD" --config "$T/repoc.conf" -D "$T/core/credere-diff" --worker "$T/ct2"
 CD=$T/out-pkgs/credere-diff-1.0-1-x86_64.pkg.tar.zst
-status "license check of the built package" 0 "$REPOC" PENDING_NAME_license_check --config "$T/repoc.conf" --repo core "$CD"
+status "repoc-lint of the built package" 0 "$RLINT" --config "$T/repoc.conf" --repo core "$CD"
 : > "$T/ct2/credere-diff/usr/share/licenses/credere-diff/patch.notice"
-status "an empty notice is refused" 6 "$RBUILD" --config "$T/repoc.conf" -D "$T/core/credere-diff" --PENDING_NAME_prepared "$T/ct2" -f
+status "an empty notice is refused" 6 "$RBUILD" --config "$T/repoc.conf" -D "$T/core/credere-diff" --worker "$T/ct2" -f
 echo "no marker here" > "$T/ct2/credere-diff/usr/share/licenses/credere-diff/patch.notice"
-status "a notice without its marker is refused" 6 "$RBUILD" --config "$T/repoc.conf" -D "$T/core/credere-diff" --PENDING_NAME_prepared "$T/ct2" -f
+status "a notice without its marker is refused" 6 "$RBUILD" --config "$T/repoc.conf" -D "$T/core/credere-diff" --worker "$T/ct2" -f
 has "the marker is named" "$T/err" "Larry Wall"
 # the closure of a recipe against a database of core
 mkdir -p "$T/db/src/libok-1.0-1" "$T/core/needs-lib"
 printf '%%NAME%%\nlibok\n\n%%VERSION%%\n1.0-1\n\n%%LICENSE%%\nMIT\n\n' > "$T/db/src/libok-1.0-1/desc"
 (cd "$T/db/src" && bsdtar -cf "$T/db/core.db" --zstd libok-1.0-1)
 sed "s/^arch=x86_64/arch=x86_64\ndepends='libok libmissing'/; s/^pkgname=credere-diff/pkgname=needs-lib/" "$HERE/data/credere/PKGBUILD" > "$T/core/needs-lib/PKGBUILD"
-sed -i "s/^license=.*/license=MIT/; /^BSD-1-Clause/d; /^LicenseRef-/d" "$T/core/needs-lib/PKGBUILD"
-status "license check --closure: a dependency that no package of core provides" 6 "$REPOC" PENDING_NAME_license_check --config "$T/repoc.conf" --repo core "$T/core/needs-lib" --closure "$T/db/core.db"
+sed -i "s/^license=.*/license=MIT/; /^BSD-1-Clause/d; /^Caldera-no-preamble/d" "$T/core/needs-lib/PKGBUILD"
+status "repoc-lint --closure: a dependency that no package of core provides" 6 "$RLINT" --config "$T/repoc.conf" --repo core "$T/core/needs-lib" --closure "$T/db/core.db"
 has "the missing relation is named" "$T/err" "libmissing"
 sed -i "s/ libmissing//" "$T/core/needs-lib/PKGBUILD"
-status "license check --closure: the dependency is in core" 0 "$REPOC" PENDING_NAME_license_check --config "$T/repoc.conf" --repo core "$T/core/needs-lib" --closure "$T/db/core.db"
-status "license check --closure: a missing database" 10 "$REPOC" PENDING_NAME_license_check --config "$T/repoc.conf" --repo core "$T/core/needs-lib" --closure "$T/db/none.db"
+status "repoc-lint --closure: the dependency is in core" 0 "$RLINT" --config "$T/repoc.conf" --repo core "$T/core/needs-lib" --closure "$T/db/core.db"
+status "repoc-lint --closure: a missing database" 10 "$RLINT" --config "$T/repoc.conf" --repo core "$T/core/needs-lib" --closure "$T/db/none.db"
 rm -rf "$T"
 echo "# s_cli: $n tests, $f failed"
 [ "$f" = 0 ]

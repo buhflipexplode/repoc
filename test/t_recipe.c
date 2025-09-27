@@ -7,7 +7,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "pending.h"
 #include "recipe.h"
 #include "test.h"
 
@@ -179,9 +178,9 @@ static const char *probe =
     "backup=etc/probe.conf\n"
     "options='!strip !debug !docs'\n"
     "install=pk.install\n"
-    PN_VAR_OVERRIDE_PREFIX "pkgdesc_probe_extra='Probe extra split'\n"
-    PN_VAR_OVERRIDE_PREFIX "depends_probe_extra=probe\n"
-    PN_VAR_OVERRIDE_PREFIX "license_probe_extra=BSD-2-Clause\n"
+    "override_" "pkgdesc_probe_extra='Probe extra split'\n"
+    "override_" "depends_probe_extra=probe\n"
+    "override_" "license_probe_extra=BSD-2-Clause\n"
     "build() { :; }\n"
     "package_probe() { :; }\n"
     "package_probe_extra() { :; }\n";
@@ -344,10 +343,10 @@ test_lint(void)
 	lint_with("pkgver()", "build()", "pkgver() { :; }\nbuild()", "pkgver()");
 	lint_with("other function", "build()", "helper() { :; }\nbuild()", "helper");
 	lint_with("no package function", "package() { :; }\n", "", "package");
-	lint_with("ownership", "build()", PN_VAR_OWNERSHIP "='bad line here x y'\n"
-	    "build()", PN_VAR_OWNERSHIP);
-	lint_with("varying path", "build()", PN_VAR_VARYING "='/abs'\nbuild()",
-	    PN_VAR_VARYING);
+	lint_with("ownership", "build()", "ownership" "='bad line here x y'\n"
+	    "build()", "ownership");
+	lint_with("varying path", "build()", "varying" "='/abs'\nbuild()",
+	    "varying");
 	lint_with("long desc", "pkgdesc='A test'",
 	    "pkgdesc='0123456789012345678901234567890123456789012345678901234567890"
 	    "123456789012345678901234567890123456789012345678901234567890123456789"
@@ -394,7 +393,7 @@ test_lint(void)
 	    "package_a() { :; }\n", "listed twice");
 	lint("override with a bad license",
 	    "pkgname='a b'\npkgver=1\npkgrel=1\narch=any\nlicense=MIT\n"
-	    PN_VAR_OVERRIDE_PREFIX "license_b='custom:X'\n"
+	    "override_" "license_b='custom:X'\n"
 	    "package_a() { :; }\npackage_b() { :; }\n", "SPDX");
 }
 

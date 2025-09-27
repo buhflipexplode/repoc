@@ -5,7 +5,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "pending.h"
 #include "policy.h"
 #include "test.h"
 
@@ -153,11 +152,11 @@ test_verdicts(void)
 	CHECK_INT(rank("perl", RP_SCOPE_SHIPPED, NULL,
 	    "Artistic-1.0-Perl OR GPL-1.0-or-later"), RP_RANK_UNKNOWN);
 	CHECK_INT(rank("credere-diff", RP_SCOPE_SHIPPED, NULL,
-	    "BSD-3-Clause AND BSD-1-Clause AND " PN_LICENSEREF_CALDERA),
+	    "BSD-3-Clause AND BSD-1-Clause AND " "Caldera-no-preamble"),
 	    RP_RANK_EXCEPTED);
 	CHECK_INT(rank("credere", RP_SCOPE_SHIPPED, NULL, "BSD-1-Clause"),
 	    RP_RANK_UNKNOWN);
-	CHECK_INT(rank("credere-awk", RP_SCOPE_SHIPPED, NULL, PN_LICENSEREF_LUCENT),
+	CHECK_INT(rank("credere-awk", RP_SCOPE_SHIPPED, NULL, "LicenseRef-Lucent-awk"),
 	    RP_RANK_EXCEPTED);
 	CHECK_INT(rank(NULL, RP_SCOPE_SHIPPED, NULL, "GPL-2.0-only"),
 	    RP_RANK_COPYLEFT);
@@ -290,7 +289,7 @@ main(void)
 
 	T_BEGIN("policy");
 	if (path == NULL)
-		path = "data/PENDING_NAME_policy_file";
+		path = "data/license-policy.conf";
 	test_parse(path);
 	if (rp_policy_load(path, &pol, NULL) != 0)
 		return 1;

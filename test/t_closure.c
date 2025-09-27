@@ -362,7 +362,7 @@ main(void)
 
 	T_BEGIN("closure");
 	if (path == NULL)
-		path = "data/PENDING_NAME_policy_file";
+		path = "data/license-policy.conf";
 	if (rp_policy_load(path, &pol, NULL) != 0) {
 		printf("not ok - the policy file cannot be loaded\n");
 		return 1;

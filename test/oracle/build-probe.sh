@@ -20,14 +20,14 @@ mkdir -p "$W/recipe/extra/probe" "$OUT/$NAME"
 cp "$W"/test/data/probe/PKGBUILD "$W"/test/data/probe/probe.install "$W/recipe/extra/probe/"
 cat > "$W/repoc.conf" <<CONF
 [options]
-PENDING_NAME_Sandbox = PENDING_NAME_sandbox_current
-PENDING_NAME_PolicyFile = $W/data/PENDING_NAME_policy_file
-PENDING_NAME_AllowLicense = *
+Sandbox = current
+PolicyFile = $W/data/license-policy.conf
+AllowLicense = *
 [build]
 PKGDEST = $OUT/$NAME
 PACKAGER = Curve Test <test@example.invalid>
 CONF
 rm -f "$OUT/$NAME"/*.pkg.tar.zst
 SOURCE_DATE_EPOCH=1700000000 "$W/repoc-build" --config "$W/repoc.conf" -D "$W/recipe/extra/probe" \
-	--PENDING_NAME_prepared "$W/tree"
+	--worker "$W/tree"
 ls -l "$OUT/$NAME"

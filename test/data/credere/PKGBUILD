@@ -11,5 +11,5 @@ pkgdesc='diff, diff3 and patch'
 arch=x86_64
 license='BSD-3-Clause
 BSD-1-Clause
-LicenseRef-PENDING-NAME-Caldera'
+Caldera-no-preamble'
 package() { :; }

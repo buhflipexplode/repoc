@@ -7,7 +7,6 @@
 #include <unistd.h>
 
 #include "conf.h"
-#include "pending.h"
 #include "test.h"
 
 static int
@@ -65,13 +64,13 @@ test_syntax(void)
 	    "CleanMethod = KeepCurrent\n"
 	    "Color\n"
 	    "CheckSpace\n"
-	    PN_CONF_ALLOW " = GPL-3.0-or-later LGPL-*\n"
-	    PN_CONF_ALLOW " = Apache-2.0\n"
-	    PN_CONF_POLICY " = /x/policy\n"
-	    PN_CONF_SANDBOX " = " PN_SANDBOX_CURRENT "\n"
-	    PN_CONF_IMAGE " = img\n"
-	    PN_CONF_CPUS " = 8\n"
-	    PN_CONF_MEMORY " = 12g\n"
+	    "AllowLicense" " = GPL-3.0-or-later LGPL-*\n"
+	    "AllowLicense" " = Apache-2.0\n"
+	    "PolicyFile" " = /x/policy\n"
+	    "Sandbox" " = " "current" "\n"
+	    "BuildImage" " = img\n"
+	    "BuildCpus" " = 8\n"
+	    "BuildMemory" " = 12g\n"
 	    "\n"
 	    "[build]\n"
 	    "CARCH = x86_64\n"
@@ -100,7 +99,7 @@ test_syntax(void)
 	CHECK_INT(c.allow.n, 3);
 	CHECK_STR(c.allow.v[1], "LGPL-*");
 	CHECK_STR(c.policy_file, "/x/policy");
-	CHECK_STR(c.sandbox, PN_SANDBOX_CURRENT);
+	CHECK_STR(c.sandbox, "current");
 	CHECK_STR(c.image, "img");
 	CHECK_STR(c.cpus, "8");
 	CHECK_STR(c.memory, "12g");
