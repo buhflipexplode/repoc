@@ -23,6 +23,12 @@ static const char rp_harness_text[] =
 #include "sh_harness.inc"
 ;
 
+const char *
+rp_recipe_harness(void)
+{
+	return rp_harness_text;
+}
+
 void
 rp_recipe_init(struct rp_recipe *r)
 {

@@ -97,4 +97,7 @@ void rp_recipe_printsrcinfo(const struct rp_recipe *r, struct rp_buf *out);
 /* Number of lint errors; each message is "name: text". */
 size_t rp_recipe_errors(const struct rp_recipe *r);
 
+/* The embedded POSIX sh recipe harness text (src/sh/harness.sh). */
+const char *rp_recipe_harness(void);
+
 #endif

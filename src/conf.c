@@ -158,6 +158,69 @@ cerr(struct rp_err *e, const char *obj, long line, const char *fmt,
 }
 
 static int
+build_image_ok(const char *s)
+{
+	size_t i;
+
+	if (s[0] == '\0' || s[0] == '-')
+		return 0;
+	for (i = 0; s[i] != '\0'; i++) {
+		unsigned char ch = (unsigned char)s[i];
+
+		if (ch <= 0x20 || ch == 0x7f)
+			return 0;
+	}
+	return 1;
+}
+
+static int
+build_cpus_ok(const char *s)
+{
+	size_t i;
+	int dots = 0, digits = 0, nonzero = 0;
+
+	for (i = 0; s[i] != '\0'; i++) {
+		char ch = s[i];
+
+		if (ch >= '0' && ch <= '9') {
+			digits++;
+			if (ch != '0')
+				nonzero = 1;
+		} else if (ch == '.') {
+			dots++;
+			if (dots > 1 || i == 0 || s[i + 1] == '\0')
+				return 0;
+		} else {
+			return 0;
+		}
+	}
+	return digits > 0 && nonzero;
+}
+
+static int
+build_memory_ok(const char *s)
+{
+	size_t n = strlen(s), nl;
+	char last;
+	char *num;
+	uint64_t u;
+	int ok;
+
+	if (n == 0)
+		return 0;
+	last = s[n - 1];
+	nl = (last == 'b' || last == 'B' || last == 'k' || last == 'K' ||
+	    last == 'm' || last == 'M' || last == 'g' || last == 'G') ?
+	    n - 1 : n;
+	if (nl == 0)
+		return 0;
+	num = rp_xstrndup(s, nl);
+	ok = rp_parse_u64(num, &u) == 0 && u > 0;
+	free(num);
+	return ok;
+}
+
+static int
 repo_name_ok(const char *s)
 {
 	size_t i;
@@ -452,15 +515,39 @@ parse_depth(const char *text, size_t len, const char *obj, struct rp_conf *c,
 			} else if (strcmp(key, "Sandbox") == 0) {
 				setstr(&c->sandbox, val);
 			} else if (strcmp(key, "BuildImage") == 0) {
-				setstr(&c->image, val);
+				if (!build_image_ok(val))
+					rc = cerr(e, obj, line,
+					    "bad BuildImage \"%s\"", val, NULL);
+				else
+					setstr(&c->image, val);
 			} else if (strcmp(key, "BuildCpus") == 0) {
-				setstr(&c->cpus, val);
+				if (!build_cpus_ok(val))
+					rc = cerr(e, obj, line,
+					    "bad BuildCpus \"%s\"", val, NULL);
+				else
+					setstr(&c->cpus, val);
 			} else if (strcmp(key, "BuildMemory") == 0) {
-				setstr(&c->memory, val);
+				if (!build_memory_ok(val))
+					rc = cerr(e, obj, line,
+					    "bad BuildMemory \"%s\"", val, NULL);
+				else
+					setstr(&c->memory, val);
 			} else if (strcmp(key, "BuildPids") == 0) {
-				setstr(&c->pids, val);
+				uint64_t u;
+
+				if (rp_parse_u64(val, &u) != 0 || u == 0)
+					rc = cerr(e, obj, line,
+					    "bad BuildPids \"%s\"", val, NULL);
+				else
+					setstr(&c->pids, val);
 			} else if (strcmp(key, "BuildTimeout") == 0) {
-				setstr(&c->timeout, val);
+				uint64_t u;
+
+				if (rp_parse_u64(val, &u) != 0 || u == 0)
+					rc = cerr(e, obj, line,
+					    "bad BuildTimeout \"%s\"", val, NULL);
+				else
+					setstr(&c->timeout, val);
 			} else if (strcmp(key, "Server") == 0) {
 				rc = cerr(e, obj, line,
 				    "\"Server\" belongs in a repository section",

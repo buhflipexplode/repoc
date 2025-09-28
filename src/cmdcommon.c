@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "build.h"
 #include "cli.h"
 #include "cmdcommon.h"
 #include "kv.h"
@@ -60,16 +61,21 @@ rp_cmd_load_policy(const struct rp_conf *c, const char *override,
 int
 rp_cmd_sandbox_ok(const struct rp_conf *c, struct rp_err *e)
 {
-	if (c->sandbox != NULL && strcmp(c->sandbox, "current") == 0)
+	if (c->sandbox != NULL &&
+	    (strcmp(c->sandbox, "current") == 0 ||
+	    strcmp(c->sandbox, "podman") == 0))
 		return 0;
 	if (c->sandbox == NULL)
 		return rp_err_set(e, RP_E_BUILD, "Sandbox",
-		    "evaluating a recipe runs its code; set %s to %s only "
-		    "when repoc already runs inside the build sandbox",
-		    "Sandbox", "current");
+		    "evaluating a recipe runs its code; set %s to podman, or "
+		    "to %s only when repoc already runs inside the build "
+		    "sandbox", "Sandbox", "current");
+	if (strcmp(c->sandbox, "userns") == 0)
+		return rp_err_set(e, RP_E_BUILD, "userns",
+		    "the user-namespace sandbox backend is not yet "
+		    "implemented");
 	return rp_err_set(e, RP_E_BUILD, c->sandbox,
-	    "this sandbox backend belongs to work item W6 and is not "
-	    "available");
+	    "unknown Sandbox backend");
 }
 
 int
@@ -83,7 +89,10 @@ rp_cmd_eval_recipe(const struct rp_conf *c, const char *dir,
 	rc = rp_cmd_sandbox_ok(c, e);
 	if (rc != 0)
 		return rc;
-	rc = rp_recipe_eval(dir, NULL, r, e);
+	if (strcmp(c->sandbox, "podman") == 0)
+		rc = rp_build_eval_podman(c, dir, NULL, r, e);
+	else
+		rc = rp_recipe_eval(dir, NULL, r, e);
 	for (i = 0; i < r->errors.n; i++)
 		rp_cli_errorf("%s: %s", dir, r->errors.v[i]);
 	for (i = 0; i < r->warnings.n; i++)
