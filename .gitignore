@@ -2,7 +2,10 @@
 *.a
 /repoc
 /repoc-build
+/repoc-lint
+/repoc-compare
 /test/t_*
 !/test/t_*.c
 /src/sh_harness.inc
+/src/sh_phase.inc
 /build/

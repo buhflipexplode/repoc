@@ -28,15 +28,16 @@ HDRS = src/posix.h src/util.h src/version.h src/vercmp.h \
 	src/kv.h src/mtree.h src/spdx.h src/policy.h src/conf.h src/meta.h \
 	src/pkg.h src/recipe.h src/closure.h src/compare.h src/cli.h \
 	src/lint.h src/dbread.h src/cmdcommon.h src/finalize.h \
-	src/sh_harness.inc
+	src/sandbox_podman.h src/build.h \
+	src/sh_harness.inc src/sh_phase.inc
 
 LIBOBJ = src/util.o src/vercmp.o src/kv.o src/mtree.o src/spdx.o \
 	src/policy.o src/conf.o src/meta.o src/pkg.o src/recipe.o \
 	src/closure.o src/compare.o src/cli.o src/finalize.o src/lint.o \
-	src/dbread.o src/cmdcommon.o
+	src/dbread.o src/cmdcommon.o src/sandbox_podman.o src/build.o
 
 TESTS = t_util t_vercmp t_kv t_mtree t_spdx t_policy t_conf t_pkg \
-	t_recipe t_closure t_cli t_compare t_fuzz
+	t_recipe t_closure t_cli t_compare t_sandbox t_build t_fuzz
 
 .SUFFIXES: .c .o
 
@@ -50,6 +51,9 @@ $(LIBOBJ) src/cmd/repoc_main.o src/cmd/build_main.o src/cmd/lint_main.o \
 
 src/sh_harness.inc: src/sh/harness.sh src/sh/tocstr.sed
 	sed -f src/sh/tocstr.sed src/sh/harness.sh > $@
+
+src/sh_phase.inc: src/sh/phase.sh src/sh/tocstr.sed
+	sed -f src/sh/tocstr.sed src/sh/phase.sh > $@
 
 librepoc.a: $(LIBOBJ)
 	rm -f $@
@@ -84,5 +88,5 @@ install: all
 		$(DESTDIR)$(BINDIR)/repoc-lint $(DESTDIR)$(BINDIR)/repoc-compare
 
 clean:
-	rm -f repoc repoc-build repoc-lint repoc-compare librepoc.a src/*.o src/cmd/*.o src/sh_harness.inc
+	rm -f repoc repoc-build repoc-lint repoc-compare librepoc.a src/*.o src/cmd/*.o src/sh_harness.inc src/sh_phase.inc
 	for t in $(TESTS); do rm -f test/$$t; done
