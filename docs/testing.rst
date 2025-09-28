@@ -71,14 +71,27 @@ runs ``test/run.sh``, which runs every ``test/t_*`` binary and every
        packages in two databases; the real databases (15,598 entries).
    * - ``t_cli``, ``t_compare``
      - The option parser and exit status; the comparison of two packages.
+   * - ``t_sandbox``
+     - Podman sandbox backend: config limit validation, full ``podman run``
+       argv/mount/env construction, SELinux ``:Z``, image digest inspect,
+       ``--cidfile`` cleanup, exit 137 (memory limit), timeout and missing
+       image handling.
+   * - ``t_build``
+     - Build driver and worker: source parsing/verification/``--geninteg``,
+       libarchive unpacking (``noextract``, path-traversal rejection), clean
+       phase environment and logs, reproducible ``Sandbox = current`` builds,
+       ``Sandbox = podman`` evaluation and driver-side strict rejection of
+       tampered worker output.
    * - ``t_fuzz``
      - Mutation fuzzing of the key, section, mtree, expression, policy,
        configuration, harness-record, ownership, version, gzip and package
        parsers.
    * - ``s_cli.sh``
      - The tests of the four programs: exit statuses, ``--printsrcinfo``,
-       packaging twice with equal bytes, the ownership table, the options of the finalize step, ``-Qk``, ``repoc-lint``
-       (``core``, ``extra``, allow-list, notices, closure), ``repoc-compare``.
+       packaging twice with equal bytes, the ownership table, the options of
+       the finalize step, ``-Qk``, ``repoc-lint`` (``core``, ``extra``,
+       allow-list, notices, closure), ``repoc-compare``, and the W6 build
+       driver and Podman sandbox flows (149 tests).
 
 Oracle tests
 ============

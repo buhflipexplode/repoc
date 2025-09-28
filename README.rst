@@ -12,9 +12,10 @@ license engine which packages may enter the base repository. It is written in
 C99 and licensed 0BSD.
 
 The design is ``docs/repoc-design.rst`` in the Curve repository. This tree
-holds work item W5 of that design, the core: the license engine and the
-package builder. The build driver and sandbox (W6), the repository index, the
-ELF scan and signatures (W7) and the client (W8) are not here.
+holds work items W5 (the core: license engine and package builder) and W6 (the
+build driver and rootless Podman sandbox backend). The repository index, the
+ELF scan and signatures (W7), the user-namespace sandbox and the client (W8)
+are not here.
 
 What works
 ==========
@@ -34,12 +35,16 @@ What works
        against databases.
    * - ``repoc-compare``
      - Compares two packages (reproducibility check).
-   * - ``repoc-build --printsrcinfo``, ``--packagelist``
-     - Evaluates a recipe and prints it.
+   * - ``repoc-build``
+     - Full build driver (``Sandbox = podman`` or ``Sandbox = current``):
+       evaluates recipes inside the sandbox, verifies local/``file://``/cached
+       sources, runs phases and ``repoc-build --worker``, verifies outputs
+       strictly and delivers to ``PKGDEST``. Also ``--printsrcinfo``,
+       ``--packagelist``, ``-g``/``--geninteg`` and ``--verifysource``.
    * - ``repoc-build --worker TREE``
-     - The finalize step of the worker: packages a prepared tree (the result
-       of the package functions) into reproducible packages. The build driver that fetches sources, enters a
-       sandbox and runs the phases is work item W6.
+     - The in-sandbox worker: unpacks sources, runs build phases and finalizes
+       into reproducible packages when invoked by the driver, or runs the
+       finalize step directly on a prepared tree ``TREE``.
    * - ``repoc -S``, ``-U``, ``-R``, ``-F``, ``-D``, ``-T``, other ``-Q``
      - Not implemented (work items W7 and W8).
 
@@ -68,12 +73,14 @@ Layout
 ``src/``
    The library modules (``util``, ``vercmp``, ``kv``, ``mtree``, ``spdx``,
    ``policy``, ``conf``, ``meta``, ``pkg``, ``recipe``, ``closure``,
-   ``lint``, ``compare``, ``finalize``, ``dbread``, ``cli``).
+   ``lint``, ``compare``, ``finalize``, ``dbread``, ``sandbox_podman``,
+   ``build``, ``cli``).
 ``src/cmd/``
    The four programs: ``repoc``, ``repoc-build``, ``repoc-lint`` and
    ``repoc-compare``.
 ``src/sh/``
-   The recipe harness, a shell file that the build turns into a C string.
+   The recipe harness (``harness.sh``) and phase runner (``phase.sh``), shell
+   files that the build turns into C strings.
 ``test/``
    Unit tests (``t_*.c``), command-line tests (``s_*.sh``), and the oracle
    scripts in ``test/oracle/``.

@@ -76,6 +76,14 @@ Modules
      - Comparison of two packages.
    * - ``dbread.c``
      - Read-only access to sync databases (used by the closure walk and tests).
+   * - ``sandbox_podman.c``
+     - Rootless Podman sandbox backend: argv builder, SELinux ``:Z`` detection,
+       image digest inspection, ``--cidfile`` cleanup, signal/timeout/OOM
+       handling and clean ``env -i`` execution.
+   * - ``build.c``
+     - Build driver and in-sandbox worker: sandboxed recipe evaluation, source
+       verification and libarchive extraction, phase execution with logs,
+       driver-side strict verification and ``PKGDEST`` delivery.
    * - ``cli.c``, ``cmdcommon.c``
      - Option parser, diagnostics, exit status; configuration and policy
        loading shared by the programs.
@@ -127,10 +135,12 @@ The harness (``src/sh/harness.sh``) is passed to ``/bin/sh -c``. It sources
 the recipe with an empty ``PATH`` and ``set -e``, restores ``PATH`` and prints
 NUL-separated records on file descriptor 3 (``V name value``, ``F name``,
 ``E``). It never runs a function of the recipe. Evaluating a recipe is code
-execution, so ``repoc`` and ``repoc-build`` evaluate only when the
-configuration says that the process already runs in the build sandbox
-(the key ``Sandbox`` with the value ``current``). The sandbox backends are work
-item W6.
+execution, so ``repoc-lint`` and ``repoc-build`` evaluate only inside a
+configured sandbox: ``Sandbox = podman`` runs the harness inside a rootless
+Podman container with no network and a read-only ``/build/recipe`` mount;
+``Sandbox = current`` evaluates directly in the current process tree when
+``repoc`` already runs inside a sandbox. The user-namespace sandbox backend
+(``Sandbox = userns``) is deferred.
 
 Per-package overrides of a split recipe are variables named
 ``override_<variable>_<mapped package name>``, for example
