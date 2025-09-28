@@ -71,6 +71,8 @@ test_syntax(void)
 	    "BuildImage" " = img\n"
 	    "BuildCpus" " = 8\n"
 	    "BuildMemory" " = 12g\n"
+	    "BuildPids" " = 256\n"
+	    "BuildTimeout" " = 600\n"
 	    "\n"
 	    "[build]\n"
 	    "CARCH = x86_64\n"
@@ -103,6 +105,8 @@ test_syntax(void)
 	CHECK_STR(c.image, "img");
 	CHECK_STR(c.cpus, "8");
 	CHECK_STR(c.memory, "12g");
+	CHECK_STR(c.pids, "256");
+	CHECK_STR(c.timeout, "600");
 	CHECK_STR(rp_conf_build(&c, "CFLAGS"), "-O2 -pipe");
 	CHECK_STR(rp_conf_build(&c, "PACKAGER"), "A Packager <a@example.org>");
 	CHECK(rp_conf_build(&c, "LDFLAGS") == NULL);
@@ -151,6 +155,25 @@ test_errors(void)
 	CHECK(fails("[core]\n[core]\n"));
 	CHECK(fails("[options]\nInclude = /nonexistent/file\n"));
 	CHECK(fails("[options]\nInclude\n"));
+	CHECK(fails("[options]\nBuildImage = -flag\n"));
+	CHECK(fails("[options]\nBuildImage = a b\n"));
+	CHECK(fails("[options]\nBuildCpus = 0\n"));
+	CHECK(fails("[options]\nBuildCpus = 0.0\n"));
+	CHECK(fails("[options]\nBuildCpus = -2\n"));
+	CHECK(fails("[options]\nBuildCpus = abc\n"));
+	CHECK(fails("[options]\nBuildCpus = 1.2.3\n"));
+	CHECK(fails("[options]\nBuildCpus = .5\n"));
+	CHECK(fails("[options]\nBuildMemory = 0\n"));
+	CHECK(fails("[options]\nBuildMemory = 0g\n"));
+	CHECK(fails("[options]\nBuildMemory = 12x\n"));
+	CHECK(fails("[options]\nBuildMemory = g\n"));
+	CHECK(fails("[options]\nBuildPids = 0\n"));
+	CHECK(fails("[options]\nBuildPids = -1\n"));
+	CHECK(fails("[options]\nBuildPids = abc\n"));
+	CHECK(fails("[options]\nBuildTimeout = 0\n"));
+	CHECK(fails("[options]\nBuildTimeout = 10s\n"));
+	CHECK(!fails("[options]\nSandbox = podman\nBuildCpus = 0.5\n"
+	    "BuildMemory = 512m\nBuildPids = 128\nBuildTimeout = 60\n"));
 	CHECK(!fails("[core]\nServer = x\n[extra]\n"));
 	CHECK(!fails("[options]\n# only comments\n\n"));
 	CHECK(!fails(""));

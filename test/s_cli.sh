@@ -224,6 +224,234 @@ has "the missing relation is named" "$T/err" "libmissing"
 sed -i "s/ libmissing//" "$T/core/needs-lib/PKGBUILD"
 status "repoc-lint --closure: the dependency is in core" 0 "$RLINT" --config "$T/repoc.conf" --repo core "$T/core/needs-lib" --closure "$T/db/core.db"
 status "repoc-lint --closure: a missing database" 10 "$RLINT" --config "$T/repoc.conf" --repo core "$T/core/needs-lib" --closure "$T/db/none.db"
+
+# ---- W6: build driver (Sandbox = current)
+mkdir -p "$T/w6/srcsrc/hello-1.0" "$T/w6/core/hello" "$T/w6/b1" "$T/w6/b2" "$T/w6/p1" "$T/w6/p2"
+printf 'hello world\n' > "$T/w6/srcsrc/hello-1.0/greeting.txt"
+(cd "$T/w6/srcsrc" && bsdtar -czf "$T/w6/hello-1.0.tar.gz" hello-1.0)
+printf 'extra-line\n' > "$T/w6/core/hello/extra.txt"
+SUM_TAR=$(sha256sum "$T/w6/hello-1.0.tar.gz" | cut -d' ' -f1)
+SUM_EXT=$(sha256sum "$T/w6/core/hello/extra.txt" | cut -d' ' -f1)
+cat > "$T/w6/core/hello/PKGBUILD" <<RECIPE
+pkgname=hello
+pkgver=1.0
+pkgrel=1
+pkgdesc='W6 build driver test'
+arch=x86_64
+license=MIT
+options='!strip'
+source='file://$T/w6/hello-1.0.tar.gz
+extra.txt'
+sha256sums='$SUM_TAR
+$SUM_EXT'
+prepare() {
+	echo "prepare-ran"
+	[ -z "\${W6_HOST_LEAK:-}" ] || exit 91
+	[ "\$LC_ALL" = "C.UTF-8" ] || exit 92
+	[ "\$TZ" = "UTC" ] || exit 93
+}
+build() {
+	cat hello-1.0/greeting.txt extra.txt > hello-1.0/combined.txt
+}
+check() {
+	grep -q "extra-line" hello-1.0/combined.txt
+}
+package() {
+	mkdir -p "\$pkgdir/usr/share/hello" "\$pkgdir/usr/share/licenses/hello"
+	cp hello-1.0/combined.txt "\$pkgdir/usr/share/hello/combined.txt"
+	echo MIT > "\$pkgdir/usr/share/licenses/hello/LICENSE"
+}
+RECIPE
+cat > "$T/w6/cur1.conf" <<CONF
+[options]
+Sandbox = current
+PolicyFile = $POLICY
+[build]
+BUILDDIR = $T/w6/b1
+PKGDEST = $T/w6/p1
+PACKAGER = W6 Test <w6@example.org>
+CFLAGS = -O2
+CONF
+cat > "$T/w6/cur2.conf" <<CONF
+[options]
+Sandbox = current
+PolicyFile = $POLICY
+[build]
+BUILDDIR = $T/w6/b2
+PKGDEST = $T/w6/p2
+PACKAGER = W6 Test <w6@example.org>
+CFLAGS = -O2
+CONF
+status "W6: repoc-build -g prints sha256sums" 0 "$RBUILD" --config "$T/w6/cur1.conf" -D "$T/w6/core/hello" -g
+has "W6: -g output has tarball sum" "$T/out" "$SUM_TAR"
+has "W6: -g output has local file sum" "$T/out" "$SUM_EXT"
+status "W6: --verifysource passes" 0 "$RBUILD" --config "$T/w6/cur1.conf" -D "$T/w6/core/hello" --verifysource
+W6_HOST_LEAK=secret status "W6: full build in Sandbox = current" 0 "$RBUILD" --config "$T/w6/cur1.conf" -D "$T/w6/core/hello"
+H1=$T/w6/p1/hello-1.0-1-x86_64.pkg.tar.zst
+status "W6: repoc -Qk accepts driver-built package" 0 "$REPOC" -Qk --repo core --policy "$POLICY" "$H1"
+status "W6: second build with -c in another BUILDDIR" 0 "$RBUILD" --config "$T/w6/cur2.conf" -D "$T/w6/core/hello" -c
+H2=$T/w6/p2/hello-1.0-1-x86_64.pkg.tar.zst
+status "W6: two driver builds are byte-identical" 0 "$RCOMPARE" "$H1" "$H2"
+if [ ! -d "$T/w6/b2/hello" ]; then ok "W6: -c cleaned the work directory"; else bad "W6: -c left work directory"; fi
+status "W6: -o nobuild stops after prepare" 0 "$RBUILD" --config "$T/w6/cur2.conf" -D "$T/w6/core/hello" -o
+if [ -f "$T/w6/b2/hello/out/prepare.log" ] && [ ! -f "$T/w6/b2/hello/out/build.log" ]; then ok "W6: -o ran prepare only"; else bad "W6: -o phase logs"; fi
+# Checksum mismatch fails with status 5
+mkdir -p "$T/w6/core/badsum"
+cp "$T/w6/core/hello/PKGBUILD" "$T/w6/core/hello/extra.txt" "$T/w6/core/badsum/"
+sed -i "s/$SUM_EXT/0000000000000000000000000000000000000000000000000000000000000000/" "$T/w6/core/badsum/PKGBUILD"
+status "W6: checksum mismatch fails with status 5" 5 "$RBUILD" --config "$T/w6/cur1.conf" -D "$T/w6/core/badsum" --verifysource
+has "W6: mismatch reports actual sum" "$T/err" "$SUM_EXT"
+# Arch mismatch fails unless -A
+mkdir -p "$T/w6/core/wrongarch"
+sed "s/^arch=x86_64/arch=any/; s/^pkgname=hello/pkgname=wrongarch/" "$T/w6/core/hello/PKGBUILD" > "$T/w6/core/wrongarch/PKGBUILD"
+cp "$T/w6/core/hello/extra.txt" "$T/w6/core/wrongarch/"
+cat > "$T/w6/carch.conf" <<CONF
+[options]
+Sandbox = current
+PolicyFile = $POLICY
+[build]
+CARCH = aarch64
+BUILDDIR = $T/w6/b1
+PKGDEST = $T/w6/p1
+CONF
+status "W6: arch mismatch refused without -A" 8 "$RBUILD" --config "$T/w6/carch.conf" -D "$T/w6/core/hello" -f
+
+# ---- W6: podman sandbox backend (mock podman exercising full argv, mounts, env, --worker, cleanup)
+mkdir -p "$T/mockbin" "$T/w6/pb1" "$T/w6/pb2" "$T/w6/pp1" "$T/w6/pp2"
+cat > "$T/mockbin/podman" <<MOCK
+#!/bin/sh
+LOG="$T/podman.log"
+printf 'PODMAN: %s\n' "\$*" >> "\$LOG"
+case \$1 in
+image)
+	for a in "\$@"; do img=\$a; done
+	if [ "\$img" = "missing/image:none" ]; then
+		echo "Error: missing/image:none: image not known" >&2
+		exit 125
+	fi
+	echo "sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+	exit 0
+	;;
+rm)
+	exit 0
+	;;
+run)
+	shift
+	cidf=; m_rec=; m_src=; m_sdir=; m_out=; img=
+	while [ \$# -gt 0 ]; do
+		case \$1 in
+		--cidfile) cidf=\$2; shift 2 ;;
+		-v)
+			h=\${2%%:*}; rest=\${2#*:}; c=\${rest%%:*}
+			[ "\$c" = "/build/recipe" ] && m_rec=\$h
+			[ "\$c" = "/build/sources" ] && m_sdir=\$h
+			[ "\$c" = "/build/src" ] && m_src=\$h
+			[ "\$c" = "/build/out" ] && m_out=\$h
+			shift 2 ;;
+		--tmpfs) shift 2 ;;
+		-*) shift ;;
+		*) img=\$1; shift; break ;;
+		esac
+	done
+	echo "mockcid987654" > "\$cidf"
+	case \$img in
+	oom/image:1) exit 137 ;;
+	timeout/image:1) exit 124 ;;
+	missing/image:none) echo "Error: image not known" >&2; exit 125 ;;
+	esac
+	# Wire /build mounts inside the disposable test container so the real
+	# in-sandbox command (harness or repoc-build --worker /build/pkg) runs.
+	rm -rf /build
+	mkdir -p /build
+	[ -n "\$m_rec" ] && ln -s "\$m_rec" /build/recipe
+	[ -n "\$m_sdir" ] && ln -s "\$m_sdir" /build/sources
+	[ -n "\$m_src" ] && ln -s "\$m_src" /build/src
+	[ -n "\$m_out" ] && ln -s "\$m_out" /build/out
+	PATH="$BUILD:/opt/curve/bin:/usr/bin:/bin" "\$@"
+	rc=\$?
+	rm -rf /build
+	exit \$rc
+	;;
+esac
+exit 1
+MOCK
+chmod 755 "$T/mockbin/podman"
+cat > "$T/w6/pod1.conf" <<CONF
+[options]
+Sandbox = podman
+BuildImage = curve/base:phase4
+BuildCpus = 4
+BuildMemory = 2g
+BuildPids = 128
+BuildTimeout = 120
+PolicyFile = $POLICY
+[build]
+BUILDDIR = $T/w6/pb1
+PKGDEST = $T/w6/pp1
+PACKAGER = W6 Test <w6@example.org>
+CFLAGS = -O2
+CONF
+cat > "$T/w6/pod2.conf" <<CONF
+[options]
+Sandbox = podman
+BuildImage = curve/base:phase4
+BuildCpus = 4
+BuildMemory = 2g
+BuildPids = 128
+BuildTimeout = 120
+PolicyFile = $POLICY
+[build]
+BUILDDIR = $T/w6/pb2
+PKGDEST = $T/w6/pp2
+PACKAGER = W6 Test <w6@example.org>
+CFLAGS = -O2
+CONF
+OLDPATH=$PATH
+PATH="$T/mockbin:$PATH"
+export PATH
+status "W6 podman: --printsrcinfo evaluates inside podman sandbox" 0 "$RBUILD" --config "$T/w6/pod1.conf" -D "$HERE/data/probe" --printsrcinfo
+if cmp -s "$T/out" "$HERE/data/probe/srcinfo.expected"; then ok "W6 podman: --printsrcinfo matches expected"; else bad "W6 podman: --printsrcinfo differs"; fi
+status "W6 podman: --packagelist evaluates inside podman sandbox" 0 "$RBUILD" --config "$T/w6/pod1.conf" -D "$HERE/data/probe" --packagelist
+: > "$T/podman.log"
+W6_HOST_LEAK=from-host status "W6 podman: full build via driver -> podman -> repoc-build --worker" 0 "$RBUILD" --config "$T/w6/pod1.conf" -D "$T/w6/core/hello" -c
+P_H1=$T/w6/pp1/hello-1.0-1-x86_64.pkg.tar.zst
+status "W6 podman: repoc -Qk accepts podman-built package" 0 "$REPOC" -Qk --repo core --policy "$POLICY" "$P_H1"
+for flag in --rm --cidfile --pull=never --network=none --cpus=4 --memory=2g --memory-swap=2g --pids-limit=128 --timeout=120 --security-opt=no-new-privileges --hostname=build --tz=UTC --umask=022 --no-hosts --workdir=/build /tmp:rw,nosuid,nodev,size=2g :/build/recipe:ro :/build/sources:ro :/build/src:rw :/build/out:rw "repoc-build -D /build/recipe --config /build/out/.worker.conf --worker /build/pkg -f" "rm -f mockcid987654"; do
+	has "W6 podman: flag/arg present ($flag)" "$T/podman.log" "$flag"
+done
+if grep -q -- "--name" "$T/podman.log"; then bad "W6 podman: must not pass --name"; else ok "W6 podman: no --name flag"; fi
+if grep -q -- "--userns=keep-id" "$T/podman.log"; then bad "W6 podman: must not pass --userns=keep-id"; else ok "W6 podman: no --userns=keep-id"; fi
+bsdtar -xOf "$P_H1" .BUILDINFO > "$T/w6/pod.buildinfo"
+has "W6 podman: .BUILDINFO records buildimage digest" "$T/w6/pod.buildinfo" "^buildimage = sha256:1234567890abcdef"
+has "W6 podman: .BUILDINFO has fixed builddir /build" "$T/w6/pod.buildinfo" "^builddir = /build$"
+has "W6 podman: .BUILDINFO has fixed startdir /build/recipe" "$T/w6/pod.buildinfo" "^startdir = /build/recipe$"
+W6_HOST_LEAK=other-host status "W6 podman: second build in another BUILDDIR" 0 "$RBUILD" --config "$T/w6/pod2.conf" -D "$T/w6/core/hello" -c
+P_H2=$T/w6/pp2/hello-1.0-1-x86_64.pkg.tar.zst
+status "W6 podman: two podman builds are byte-identical" 0 "$RCOMPARE" "$P_H1" "$P_H2"
+
+# Error cases for podman sandbox & backends
+cat > "$T/w6/noimg.conf" <<CONF
+[options]
+Sandbox = podman
+CONF
+status "W6 podman: missing BuildImage refused" 8 "$RBUILD" --config "$T/w6/noimg.conf" -D "$T/w6/core/hello"
+sed 's|curve/base:phase4|missing/image:none|' "$T/w6/pod1.conf" > "$T/w6/miss.conf"
+status "W6 podman: missing image fails with status 8" 8 "$RBUILD" --config "$T/w6/miss.conf" -D "$T/w6/core/hello" -f
+has "W6 podman: missing image error names the image" "$T/err" "missing/image:none"
+sed 's|curve/base:phase4|oom/image:1|' "$T/w6/pod1.conf" > "$T/w6/oom.conf"
+status "W6 podman: exit 137 fails with status 8" 8 "$RBUILD" --config "$T/w6/oom.conf" -D "$T/w6/core/hello" -f
+has "W6 podman: exit 137 reports memory limit" "$T/err" "memory limit"
+sed 's|curve/base:phase4|timeout/image:1|' "$T/w6/pod1.conf" > "$T/w6/to.conf"
+status "W6 podman: timeout fails with status 8" 8 "$RBUILD" --config "$T/w6/to.conf" -D "$T/w6/core/hello" -f
+has "W6 podman: timeout reported" "$T/err" "timed out"
+cat > "$T/w6/userns.conf" <<CONF
+[options]
+Sandbox = userns
+CONF
+status "W6: Sandbox = userns not yet implemented" 8 "$RBUILD" --config "$T/w6/userns.conf" -D "$T/w6/core/hello"
+PATH=$OLDPATH
+export PATH
+
 rm -rf "$T"
 echo "# s_cli: $n tests, $f failed"
 [ "$f" = 0 ]
