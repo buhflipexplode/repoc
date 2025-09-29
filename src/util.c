@@ -581,21 +581,76 @@ rp_sha256_update(struct rp_sha256 *c, const void *d, size_t n)
 }
 
 void
-rp_sha256_final_hex(struct rp_sha256 *c, char out[65])
+rp_hex_encode(const unsigned char *in, size_t n, char *out)
 {
 	static const char hx[] = "0123456789abcdef";
+	size_t i;
+
+	for (i = 0; i < n; i++) {
+		out[2 * i] = hx[in[i] >> 4];
+		out[2 * i + 1] = hx[in[i] & 15];
+	}
+	out[2 * n] = '\0';
+}
+
+static int
+hex_val(int c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	return -1;
+}
+
+int
+rp_hex_decode(const char *hex, unsigned char *out, size_t outlen)
+{
+	size_t i;
+
+	if (strlen(hex) != outlen * 2)
+		return -1;
+	for (i = 0; i < outlen; i++) {
+		int hi = hex_val((unsigned char)hex[2 * i]);
+		int lo = hex_val((unsigned char)hex[2 * i + 1]);
+
+		if (hi < 0 || lo < 0)
+			return -1;
+		out[i] = (unsigned char)((hi << 4) | lo);
+	}
+	return 0;
+}
+
+void
+rp_sha256_final_hex(struct rp_sha256 *c, char out[65])
+{
 	unsigned char md[EVP_MAX_MD_SIZE];
-	unsigned int len = 0, i;
+	unsigned int len = 0;
 
 	if (EVP_DigestFinal_ex(c->ctx, md, &len) != 1 || len != 32)
 		oom();
-	for (i = 0; i < 32; i++) {
-		out[2 * i] = hx[md[i] >> 4];
-		out[2 * i + 1] = hx[md[i] & 15];
-	}
-	out[64] = '\0';
+	rp_hex_encode(md, 32, out);
 	EVP_MD_CTX_free(c->ctx);
 	free(c);
+}
+
+void
+rp_sha256_raw(const void *d, size_t n, unsigned char out[32])
+{
+	EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+	unsigned char md[EVP_MAX_MD_SIZE];
+	unsigned int len = 0;
+
+	if (ctx == NULL || EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) != 1)
+		oom();
+	if (n != 0 && EVP_DigestUpdate(ctx, d, n) != 1)
+		oom();
+	if (EVP_DigestFinal_ex(ctx, md, &len) != 1 || len != 32)
+		oom();
+	memcpy(out, md, 32);
+	EVP_MD_CTX_free(ctx);
 }
 
 void
@@ -628,6 +683,76 @@ rp_sha256_file(const char *path, char out[65], struct rp_err *e)
 	}
 	close(fd);
 	rp_sha256_final_hex(c, out);
+	return 0;
+}
+
+/* ---- SHA-512 ---- */
+
+struct rp_sha512 {
+	EVP_MD_CTX *ctx;
+};
+
+struct rp_sha512 *
+rp_sha512_new(void)
+{
+	struct rp_sha512 *c = rp_xmalloc(sizeof *c);
+
+	c->ctx = EVP_MD_CTX_new();
+	if (c->ctx == NULL || EVP_DigestInit_ex(c->ctx, EVP_sha512(), NULL) != 1)
+		oom();
+	return c;
+}
+
+void
+rp_sha512_update(struct rp_sha512 *c, const void *d, size_t n)
+{
+	if (n != 0 && EVP_DigestUpdate(c->ctx, d, n) != 1)
+		oom();
+}
+
+void
+rp_sha512_final(struct rp_sha512 *c, unsigned char out[64])
+{
+	unsigned char md[EVP_MAX_MD_SIZE];
+	unsigned int len = 0;
+
+	if (EVP_DigestFinal_ex(c->ctx, md, &len) != 1 || len != 64)
+		oom();
+	memcpy(out, md, 64);
+	EVP_MD_CTX_free(c->ctx);
+	free(c);
+}
+
+void
+rp_sha512_raw(const void *d, size_t n, unsigned char out[64])
+{
+	struct rp_sha512 *c = rp_sha512_new();
+
+	rp_sha512_update(c, d, n);
+	rp_sha512_final(c, out);
+}
+
+int
+rp_sha512_file(const char *path, unsigned char out[64], struct rp_err *e)
+{
+	struct rp_sha512 *c;
+	char buf[65536];
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	ssize_t n;
+
+	if (fd < 0)
+		return rp_err_sys(e, RP_E_SYSTEM, path, "cannot open file");
+	c = rp_sha512_new();
+	while ((n = read(fd, buf, sizeof buf)) > 0)
+		rp_sha512_update(c, buf, (size_t)n);
+	if (n < 0) {
+		rp_err_sys(e, RP_E_SYSTEM, path, "read error");
+		close(fd);
+		rp_sha512_final(c, out);
+		return RP_E_SYSTEM;
+	}
+	close(fd);
+	rp_sha512_final(c, out);
 	return 0;
 }
 

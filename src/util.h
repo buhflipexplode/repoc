@@ -106,13 +106,23 @@ int rp_path_check(const char *p, struct rp_err *e);
 /* The sorting rule: unsigned bytes, trailing slash ignored. */
 int rp_path_cmp(const char *a, const char *b);
 
-/* SHA-256 (libcrypto). */
+/* SHA-256 and SHA-512 (libcrypto). */
 struct rp_sha256;
 struct rp_sha256 *rp_sha256_new(void);
 void rp_sha256_update(struct rp_sha256 *c, const void *d, size_t n);
 void rp_sha256_final_hex(struct rp_sha256 *c, char out[65]); /* frees c */
+void rp_sha256_raw(const void *d, size_t n, unsigned char out[32]);
 void rp_sha256_hex(const void *d, size_t n, char out[65]);
 int rp_sha256_file(const char *path, char out[65], struct rp_err *e);
+
+struct rp_sha512;
+struct rp_sha512 *rp_sha512_new(void);
+void rp_sha512_update(struct rp_sha512 *c, const void *d, size_t n);
+void rp_sha512_final(struct rp_sha512 *c, unsigned char out[64]); /* frees c */
+void rp_sha512_raw(const void *d, size_t n, unsigned char out[64]);
+int rp_sha512_file(const char *path, unsigned char out[64], struct rp_err *e);
+void rp_hex_encode(const unsigned char *in, size_t n, char *out);
+int rp_hex_decode(const char *hex, unsigned char *out, size_t outlen);
 
 /* Files. */
 int rp_read_file(const char *path, size_t max, char **data, size_t *len,
