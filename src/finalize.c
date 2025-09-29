@@ -13,6 +13,8 @@
 #include <archive.h>
 #include <zstd.h>
 
+#include "cmdcommon.h"
+#include "elf.h"
 #include "finalize.h"
 #include "version.h"
 
@@ -549,6 +551,130 @@ keep_notice(void *ctx, const char *path)
 }
 
 static int
+scan_sonames(struct rp_pkgspec *s, const struct rp_build_params *bp,
+    struct rp_sl *warns, struct rp_err *e)
+{
+	struct rp_sl lib_dirs, internal, new_prov, new_deps, need_file, need_rel;
+	struct rp_sl avail, errs;
+	size_t i, j;
+	int rc = 0;
+
+	rp_sl_init(&lib_dirs);
+	rp_sl_init(&internal);
+	rp_sl_init(&new_prov);
+	rp_sl_init(&new_deps);
+	rp_sl_init(&need_file);
+	rp_sl_init(&need_rel);
+	rp_sl_init(&avail);
+	rp_sl_init(&errs);
+
+	words_or(bp->conf, "LIB_DIRS", "usr/lib", &lib_dirs);
+	for (i = 0; i < s->ents.n; i++) {
+		const struct rp_ent *x = &s->ents.e[i];
+		struct rp_elf el;
+		struct rp_err ee;
+		int erc;
+
+		if (x->type != RP_MT_FILE || x->src == NULL)
+			continue;
+		rp_err_clear(&ee);
+		erc = rp_elf_read_file(x->src, RP_ELF_MAXSIZE, &el, &ee);
+		if (erc == RP_ELF_NOT_ELF)
+			continue;
+		if (erc == RP_ELF_TOOLARGE) {
+			rp_sl_addown(warns, rp_xprintf(
+			    "%s: ELF file exceeds 128 MiB limit, not scanned",
+			    x->path));
+			continue;
+		}
+		if (erc == RP_ELF_IGNORED) {
+			rp_sl_addown(warns, rp_xprintf(
+			    "%s: ELF file is not ET_EXEC or ET_DYN", x->path));
+			rp_elf_free(&el);
+			continue;
+		}
+		if (erc < 0) {
+			rp_sl_addown(&errs, rp_xprintf("%s: %s", x->path,
+			    ee.msg));
+			rp_elf_free(&el);
+			continue;
+		}
+		if (el.is_static)
+			rp_sl_addown(warns, rp_xprintf(
+			    "%s: static ELF executable", x->path));
+		if (el.soname != NULL) {
+			char *rel = rp_soname_to_rel(el.soname, el.bits);
+
+			if (!rp_sl_has(&internal, rel))
+				rp_sl_add(&internal, rel);
+			if (rp_elf_in_libdirs(x->path, &lib_dirs) &&
+			    !rp_sl_has(&s->meta.provides, rel) &&
+			    !rp_sl_has(&new_prov, rel))
+				rp_sl_add(&new_prov, rel);
+			free(rel);
+		}
+		for (j = 0; j < el.needed.n; j++) {
+			char *rel = rp_soname_to_rel(el.needed.v[j], el.bits);
+
+			rp_sl_add(&need_file, x->path);
+			rp_sl_addown(&need_rel, rel);
+		}
+		rp_elf_free(&el);
+	}
+
+	if (need_rel.n > 0) {
+		if (bp->providers != NULL) {
+			for (i = 0; i < bp->providers->n; i++)
+				if (!rp_sl_has(&avail, bp->providers->v[i]))
+					rp_sl_add(&avail, bp->providers->v[i]);
+		}
+		if (bp->dbpath != NULL) {
+			rc = rp_cmd_installed_provides(bp->dbpath, &avail, e);
+			if (rc != 0)
+				goto out;
+		}
+		for (i = 0; i < need_rel.n; i++) {
+			const char *rel = need_rel.v[i];
+
+			if (rp_sl_has(&internal, rel) ||
+			    rp_sl_has(&s->meta.depends, rel))
+				continue;
+			if (rp_sl_has(&avail, rel)) {
+				if (!rp_sl_has(&new_deps, rel))
+					rp_sl_add(&new_deps, rel);
+			} else {
+				rp_sl_addown(&errs, rp_xprintf(
+				    "%s: needs %s, which no installed package "
+				    "provides", need_file.v[i], rel));
+			}
+		}
+	}
+
+	if (errs.n > 0) {
+		rc = rp_err_set(e, RP_E_POLICY, s->meta.name, "%s", errs.v[0]);
+		goto out;
+	}
+
+	rp_sl_sort(&new_prov);
+	for (i = 0; i < new_prov.n; i++)
+		rp_sl_add(&s->meta.provides, new_prov.v[i]);
+	rp_sl_sort(&new_deps);
+	for (i = 0; i < new_deps.n; i++)
+		rp_sl_add(&s->meta.depends, new_deps.v[i]);
+
+out:
+	rp_sl_free(&lib_dirs);
+	rp_sl_free(&internal);
+	rp_sl_free(&new_prov);
+	rp_sl_free(&new_deps);
+	rp_sl_free(&need_file);
+	rp_sl_free(&need_rel);
+	rp_sl_free(&avail);
+	rp_sl_free(&errs);
+	return rc;
+}
+
+static int
 build_one(const struct rp_recipe *r, size_t idx, const char *pkgdir,
     const char *outdir, const struct rp_build_params *bp,
     const struct rp_sl *eff, char **outfile, struct rp_sl *warnings,
@@ -593,6 +719,9 @@ build_one(const struct rp_recipe *r, size_t idx, const char *pkgdir,
 		rp_sl_addown(&s.meta.xdata, rp_xprintf("recipedigest=%s",
 		    bp->recipe_digest));
 	s.sde = bp->sde;
+	rc = scan_sonames(&s, bp, &warns, e);
+	if (rc != 0)
+		goto out;
 	if (pk->install != NULL) {
 		char *ip = rp_xprintf("%s/%s", r->dir, pk->install);
 
@@ -634,8 +763,8 @@ build_one(const struct rp_recipe *r, size_t idx, const char *pkgdir,
 
 		kc[0] = (void *)bp->pol;
 		kc[1] = (void *)pk->name;
-		rc = rp_pkg_read(path, RP_PKG_STRICT, bp->pol != NULL ?
-		    keep_notice : NULL, kc, &pf, e);
+		rc = rp_pkg_read(path, RP_PKG_STRICT | RP_PKG_SCAN_ELF,
+		    bp->pol != NULL ? keep_notice : NULL, kc, &pf, e);
 		if (rc != 0) {
 			unlink(path);
 			goto out;
@@ -650,6 +779,9 @@ build_one(const struct rp_recipe *r, size_t idx, const char *pkgdir,
 			rc = rp_lint_package(bp->pol, &pf.meta, &pf.ents,
 			    head_from_pkg, &pf, bp->allow, bp->is_core, &e2, &w2,
 			    &v2);
+			if (rc == 0)
+				rc = rp_lint_sonames(&pf.meta, &pf.elfs,
+				    bp->is_core, &e2, &w2);
 			if (rc != 0) {
 				rp_err_set(e, RP_E_POLICY, pk->name, "%s",
 				    e2.n > 0 ? e2.v[0] : "the package check failed");

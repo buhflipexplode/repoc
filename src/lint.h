@@ -7,6 +7,7 @@
 #ifndef RP_LINT_H
 #define RP_LINT_H
 
+#include "elf.h"
 #include "meta.h"
 #include "pkg.h"
 #include "policy.h"
@@ -46,6 +47,15 @@ int rp_lint_package(const struct rp_policy *pol, const struct rp_pmeta *m,
     const struct rp_ents *ents, rp_head_fn rd, void *ctx,
     const struct rp_sl *allow, int is_core, struct rp_sl *errors,
     struct rp_sl *warnings, struct rp_verdict *v);
+
+/*
+ * Soname consistency check ("Package checks"): every DT_NEEDED of every ELF
+ * file in elfs must either be provided by another ELF of the same package
+ * (DT_SONAME) or appear in m->depends.  In core a mismatch or malformed ELF is
+ * an error; outside core it is a warning.
+ */
+int rp_lint_sonames(const struct rp_pmeta *m, const struct rp_elf_list *elfs,
+    int is_core, struct rp_sl *errors, struct rp_sl *warnings);
 
 /* One row of the license table; header with machine = 0 or 1. */
 void rp_lint_table_header(struct rp_buf *out, int machine);

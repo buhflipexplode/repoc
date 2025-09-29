@@ -8,6 +8,7 @@
 #ifndef RP_PKG_H
 #define RP_PKG_H
 
+#include "elf.h"
 #include "kv.h"
 #include "meta.h"
 #include "mtree.h"
@@ -105,7 +106,8 @@ int rp_pkg_write(struct rp_pkgspec *s, const char *path, struct rp_err *e);
 
 enum {
 	RP_PKG_STRICT = 1,          /* a package written by repoc: order, times */
-	RP_PKG_KEEPDATA = 2         /* keep the head of notice files */
+	RP_PKG_KEEPDATA = 2,        /* keep the head of notice files */
+	RP_PKG_SCAN_ELF = 4         /* scan ELF entries in the same pass */
 };
 
 struct rp_pkgfile {
@@ -122,6 +124,7 @@ struct rp_pkgfile {
 	struct rp_mtree mtree;
 	int has_mtree;
 	struct rp_ents ents;        /* data entries in archive order */
+	struct rp_elf_list elfs;    /* populated when RP_PKG_SCAN_ELF is set */
 	struct rp_sl warnings;
 	uint64_t file_size;
 	char sha256[65];            /* of the package file */

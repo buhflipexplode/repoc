@@ -19,8 +19,10 @@ struct rp_build_params {
 	unsigned walk_flags;            /* RP_WALK_FS_OWNER or 0 */
 	/* the [build] section of the configuration (NULL: defaults) */
 	const struct rp_conf *conf;
-	/* .BUILDINFO */
+	/* .BUILDINFO and soname scan providers */
 	const struct rp_sl *installed;  /* name-[epoch:]ver-rel-arch */
+	const char *dbpath;             /* optional local DB for soname provides */
+	const struct rp_sl *providers;  /* optional extra provided sonames */
 	const char *image_digest;       /* NULL: not recorded */
 	/* policy checks; pol NULL skips them */
 	const struct rp_policy *pol;

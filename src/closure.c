@@ -91,6 +91,15 @@ index_free(struct cl *c)
 	free(c->pv);
 }
 
+static int
+rel_matches_cl(const struct rp_rel *r, const char *name, const char *ver)
+{
+	if (r->op == RP_OP_EQ && rp_ends(r->name, ".so"))
+		return strcmp(r->name, name) == 0 && ver != NULL &&
+		    strcmp(ver, r->ver) == 0;
+	return rp_rel_matches(r, name, ver);
+}
+
 /* The candidates in core for a relation: indexes into pk, no repeats. */
 static size_t
 candidates(struct cl *c, const struct rp_rel *r, size_t *out, size_t max)
@@ -107,7 +116,7 @@ candidates(struct cl *c, const struct rp_rel *r, size_t *out, size_t max)
 	for (i = lo; i < c->npv && strcmp(c->pv[i].name, r->name) == 0; i++) {
 		int dup = 0;
 
-		if (!rp_rel_matches(r, c->pv[i].name, c->pv[i].ver))
+		if (!rel_matches_cl(r, c->pv[i].name, c->pv[i].ver))
 			continue;
 		for (j = 0; j < n; j++)
 			if (out[j] == c->pv[i].pkg)
@@ -215,7 +224,7 @@ walk(struct cl *c, size_t i, int ctx)
 					if (c->pk[o].repo != NULL &&
 					    strcmp(c->pk[o].repo, c->core) == 0)
 						continue;
-					if (rp_rel_matches(&r, c->pk[o].name,
+					if (rel_matches_cl(&r, c->pk[o].name,
 					    c->pk[o].version)) {
 						where = c->pk[o].repo != NULL ?
 						    c->pk[o].repo : "?";
@@ -228,7 +237,7 @@ walk(struct cl *c, size_t i, int ctx)
 						char *pn = eq != NULL ?
 						    rp_xstrndup(ps, (size_t)(eq - ps)) :
 						    rp_xstrdup(ps);
-						int hit = rp_rel_matches(&r, pn,
+						int hit = rel_matches_cl(&r, pn,
 						    eq != NULL ? eq + 1 : NULL);
 
 						free(pn);

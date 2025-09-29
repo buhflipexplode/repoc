@@ -634,6 +634,7 @@ rp_pkgfile_init(struct rp_pkgfile *p)
 	rp_kv_init(&p->buildinfo);
 	rp_mtree_init(&p->mtree);
 	rp_ents_init(&p->ents);
+	rp_elf_list_init(&p->elfs);
 	rp_sl_init(&p->warnings);
 	rp_sl_init(&p->head_paths);
 	rp_sl_init(&p->head_data);
@@ -652,6 +653,7 @@ rp_pkgfile_free(struct rp_pkgfile *p)
 	free(p->mtree_gz);
 	rp_mtree_free(&p->mtree);
 	rp_ents_free(&p->ents);
+	rp_elf_list_free(&p->elfs);
 	rp_sl_free(&p->warnings);
 	rp_sl_free(&p->head_paths);
 	rp_sl_free(&p->head_data);
@@ -1047,9 +1049,12 @@ pkg_read_inner(const char *path, unsigned flags, rp_keep_fn keep, void *kctx,
 			la_ssize_t n;
 			uint64_t got = 0;
 			int keepit = keep != NULL && keep(kctx, x->path);
-			struct rp_buf head;
+			int scan_elf = (flags & RP_PKG_SCAN_ELF) != 0;
+			int elf_state = scan_elf ? 0 : -1;
+			struct rp_buf head, elfbuf;
 
 			rp_buf_init(&head);
+			rp_buf_init(&elfbuf);
 			while ((n = archive_read_data(a, buf, sizeof buf)) > 0) {
 				got += (uint64_t)n;
 				rd.total += (uint64_t)n;
@@ -1065,6 +1070,34 @@ pkg_read_inner(const char *path, unsigned flags, rp_keep_fn keep, void *kctx,
 					rp_buf_addn(&head, buf,
 					    (size_t)n < room ? (size_t)n : room);
 				}
+				if (elf_state == 0) {
+					if (elfbuf.len + (size_t)n > RP_ELF_MAXSIZE) {
+						elf_state = -2;
+						rp_buf_free(&elfbuf);
+					} else {
+						rp_buf_addn(&elfbuf, buf,
+						    (size_t)n);
+						if (elfbuf.len >= 4) {
+							if ((unsigned char)elfbuf.p[0] == 0x7f &&
+							    elfbuf.p[1] == 'E' &&
+							    elfbuf.p[2] == 'L' &&
+							    elfbuf.p[3] == 'F') {
+								elf_state = 1;
+							} else {
+								elf_state = -1;
+								rp_buf_free(&elfbuf);
+							}
+						}
+					}
+				} else if (elf_state == 1) {
+					if (elfbuf.len + (size_t)n > RP_ELF_MAXSIZE) {
+						elf_state = -2;
+						rp_buf_free(&elfbuf);
+					} else {
+						rp_buf_addn(&elfbuf, buf,
+						    (size_t)n);
+					}
+				}
 			}
 			rp_sha256_final_hex(c, h);
 			if (rc == 0 && n < 0)
@@ -1076,6 +1109,43 @@ pkg_read_inner(const char *path, unsigned flags, rp_keep_fn keep, void *kctx,
 			x->size = got;
 			memcpy(x->sha256, h, 65);
 			x->has_sha256 = 1;
+			if (rc == 0 && elf_state == -2) {
+				rp_sl_addown(&out->elfs.warnings, rp_xprintf(
+				    "%s: ELF file exceeds 128 MiB limit, not scanned",
+				    x->path));
+			} else if (rc == 0 && elf_state == 1) {
+				struct rp_elf el;
+				struct rp_err ee;
+				int erc;
+
+				rp_err_clear(&ee);
+				erc = rp_elf_parse(elfbuf.p, elfbuf.len,
+				    x->path, &el, &ee);
+				if (erc == RP_ELF_OK) {
+					struct rp_elf *dst =
+					    rp_elf_list_add(&out->elfs);
+
+					*dst = el;
+					dst->path = rp_xstrdup(x->path);
+					if (dst->is_static)
+						rp_sl_addown(&out->elfs.warnings,
+						    rp_xprintf("%s: static ELF "
+						    "executable", x->path));
+				} else if (erc == RP_ELF_IGNORED) {
+					rp_sl_addown(&out->elfs.warnings,
+					    rp_xprintf("%s: ELF file is not "
+					    "ET_EXEC or ET_DYN", x->path));
+					rp_elf_free(&el);
+				} else if (erc < 0) {
+					rp_sl_addown(&out->elfs.errors,
+					    rp_xprintf("%s: %s", x->path,
+					    ee.msg));
+					rp_elf_free(&el);
+				} else {
+					rp_elf_free(&el);
+				}
+			}
+			rp_buf_free(&elfbuf);
 			if (keepit) {
 				size_t k = out->head_paths.n;
 
@@ -1119,51 +1189,85 @@ pkg_read_inner(const char *path, unsigned flags, rp_keep_fn keep, void *kctx,
 		rc = rp_pkg_filename_check(path, &out->meta, e);
 		if (rc != 0)
 			goto fail;
-	}
-	if (bi.p != NULL) {
-		out->buildinfo_text = rp_buf_steal(&bi);
-		rc = rp_kv_parse(out->buildinfo_text, strlen(out->buildinfo_text),
-		    ".BUILDINFO", &out->buildinfo, e);
-		if (rc != 0)
-			goto fail;
-		out->has_buildinfo = 1;
-	} else if (strict) {
-		rc = rp_err_set(e, RP_E_VERIFY, path, ".BUILDINFO is missing");
-		goto fail;
-	}
-	if (in.p != NULL) {
-		if (memchr(in.p, '\0', in.len) != NULL) {
-			rc = rp_err_set(e, RP_E_VERIFY, ".INSTALL",
-			    "the scriptlet has a NUL byte");
-			goto fail;
-		}
-		out->install_text = rp_buf_steal(&in);
-	}
-	if (mt.p != NULL) {
-		struct rp_buf txt;
+	} else if (strstr(rp_basename(path), ".src.tar") != NULL) {
+		const char *base = rp_basename(path);
+		const char *suf = strstr(base, ".src.tar");
+		char *got = rp_xstrndup(base, (size_t)(suf - base));
+		char *want = rp_xprintf("%s-%s",
+		    out->meta.base != NULL ? out->meta.base : out->meta.name,
+		    out->meta.version);
+		char *cc;
 
-		rp_buf_init(&txt);
-		rc = rp_gunzip(mt.p, mt.len, RP_PKG_MAXMTREE, &txt, e);
-		if (rc != 0) {
-			rp_buf_free(&txt);
-			if (e != NULL)
-				snprintf(e->obj, sizeof e->obj, ".MTREE");
+		while ((cc = strstr(got, "%3A")) != NULL ||
+		    (cc = strstr(got, "%3a")) != NULL) {
+			*cc = ':';
+			memmove(cc + 1, cc + 3, strlen(cc + 3) + 1);
+		}
+		if (strcmp(got, want) != 0) {
+			rc = rp_err_set(e, RP_E_VERIFY, path,
+			    "the recipe archive name does not match (expected %s)",
+			    want);
+			free(got);
+			free(want);
 			goto fail;
 		}
-		out->mtree_gz_len = mt.len;
-		out->mtree_gz = rp_buf_steal(&mt);
-		out->mtree_text = rp_buf_steal(&txt);
-		rc = rp_mtree_parse(out->mtree_text, strlen(out->mtree_text),
-		    ".MTREE", &out->mtree, e);
-		if (rc != 0)
+		free(got);
+		free(want);
+	}
+	{
+		char *pt = rp_pmeta_xdata(&out->meta, "pkgtype");
+		int is_src = pt != NULL && strcmp(pt, "src") == 0;
+
+		free(pt);
+		if (bi.p != NULL) {
+			out->buildinfo_text = rp_buf_steal(&bi);
+			rc = rp_kv_parse(out->buildinfo_text,
+			    strlen(out->buildinfo_text), ".BUILDINFO",
+			    &out->buildinfo, e);
+			if (rc != 0)
+				goto fail;
+			out->has_buildinfo = 1;
+		} else if (strict && !is_src) {
+			rc = rp_err_set(e, RP_E_VERIFY, path,
+			    ".BUILDINFO is missing");
 			goto fail;
-		out->has_mtree = 1;
-	} else if (strict) {
-		rc = rp_err_set(e, RP_E_VERIFY, path, ".MTREE is missing");
-		goto fail;
-	} else {
-		rp_sl_add(&out->warnings, "the package has no .MTREE; its "
-		    "files cannot be checked");
+		}
+		if (in.p != NULL) {
+			if (memchr(in.p, '\0', in.len) != NULL) {
+				rc = rp_err_set(e, RP_E_VERIFY, ".INSTALL",
+				    "the scriptlet has a NUL byte");
+				goto fail;
+			}
+			out->install_text = rp_buf_steal(&in);
+		}
+		if (mt.p != NULL) {
+			struct rp_buf txt;
+
+			rp_buf_init(&txt);
+			rc = rp_gunzip(mt.p, mt.len, RP_PKG_MAXMTREE, &txt, e);
+			if (rc != 0) {
+				rp_buf_free(&txt);
+				if (e != NULL)
+					snprintf(e->obj, sizeof e->obj,
+					    ".MTREE");
+				goto fail;
+			}
+			out->mtree_gz_len = mt.len;
+			out->mtree_gz = rp_buf_steal(&mt);
+			out->mtree_text = rp_buf_steal(&txt);
+			rc = rp_mtree_parse(out->mtree_text,
+			    strlen(out->mtree_text), ".MTREE", &out->mtree, e);
+			if (rc != 0)
+				goto fail;
+			out->has_mtree = 1;
+		} else if (strict && !is_src) {
+			rc = rp_err_set(e, RP_E_VERIFY, path,
+			    ".MTREE is missing");
+			goto fail;
+		} else if (!is_src) {
+			rp_sl_add(&out->warnings, "the package has no .MTREE; "
+			    "its files cannot be checked");
+		}
 	}
 
 	/* paths: no repeat, among data entries and metadata */

@@ -144,6 +144,74 @@ rp_lint_package(const struct rp_policy *pol, const struct rp_pmeta *m,
 	return errors->n > before ? RP_E_POLICY : 0;
 }
 
+int
+rp_lint_sonames(const struct rp_pmeta *m, const struct rp_elf_list *elfs,
+    int is_core, struct rp_sl *errors, struct rp_sl *warnings)
+{
+	struct rp_sl internal, reported;
+	size_t i, j, before;
+
+	if (elfs == NULL)
+		return 0;
+	before = errors->n;
+	rp_sl_init(&internal);
+	rp_sl_init(&reported);
+	for (i = 0; i < elfs->warnings.n; i++)
+		rp_sl_addown(warnings, rp_xprintf("%s: %s", m->name,
+		    elfs->warnings.v[i]));
+	for (i = 0; i < elfs->errors.n; i++) {
+		char *msg = rp_xprintf("%s: %s", m->name, elfs->errors.v[i]);
+
+		if (is_core)
+			rp_sl_addown(errors, msg);
+		else
+			rp_sl_addown(warnings, msg);
+	}
+	for (i = 0; i < elfs->n; i++) {
+		if (elfs->v[i].soname != NULL) {
+			char *rel = rp_soname_to_rel(elfs->v[i].soname,
+			    elfs->v[i].bits);
+
+			if (!rp_sl_has(&internal, rel))
+				rp_sl_addown(&internal, rel);
+			else
+				free(rel);
+		}
+	}
+	for (i = 0; i < elfs->n; i++) {
+		const struct rp_elf *el = &elfs->v[i];
+
+		for (j = 0; j < el->needed.n; j++) {
+			char *rel = rp_soname_to_rel(el->needed.v[j], el->bits);
+
+			if (!rp_sl_has(&internal, rel) &&
+			    !rp_sl_has(&m->depends, rel)) {
+				char *key = rp_xprintf("%s|%s",
+				    el->path != NULL ? el->path : "?", rel);
+
+				if (!rp_sl_has(&reported, key)) {
+					char *msg = rp_xprintf(
+					    "%s: %s needs %s (not internal and "
+					    "not declared in depend)", m->name,
+					    el->path != NULL ? el->path : "?",
+					    rel);
+
+					rp_sl_add(&reported, key);
+					if (is_core)
+						rp_sl_addown(errors, msg);
+					else
+						rp_sl_addown(warnings, msg);
+				}
+				free(key);
+			}
+			free(rel);
+		}
+	}
+	rp_sl_free(&internal);
+	rp_sl_free(&reported);
+	return errors->n > before ? RP_E_POLICY : 0;
+}
+
 void
 rp_lint_table_header(struct rp_buf *out, int machine)
 {
