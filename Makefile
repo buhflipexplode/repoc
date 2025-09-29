@@ -26,28 +26,31 @@ DESTDIR =
 
 HDRS = src/posix.h src/util.h src/version.h src/vercmp.h \
 	src/kv.h src/mtree.h src/spdx.h src/policy.h src/conf.h src/meta.h \
-	src/pkg.h src/recipe.h src/closure.h src/compare.h src/cli.h \
-	src/lint.h src/dbread.h src/cmdcommon.h src/finalize.h \
-	src/sandbox_podman.h src/build.h \
+	src/elf.h src/sig.h src/pkg.h src/recipe.h src/closure.h src/compare.h \
+	src/cli.h src/lint.h src/dbread.h src/db.h src/cmdcommon.h \
+	src/finalize.h src/sandbox_podman.h src/build.h \
 	src/sh_harness.inc src/sh_phase.inc
 
 LIBOBJ = src/util.o src/vercmp.o src/kv.o src/mtree.o src/spdx.o \
-	src/policy.o src/conf.o src/meta.o src/pkg.o src/recipe.o \
-	src/closure.o src/compare.o src/cli.o src/finalize.o src/lint.o \
-	src/dbread.o src/cmdcommon.o src/sandbox_podman.o src/build.o
+	src/policy.o src/conf.o src/meta.o src/elf.o src/sig.o src/pkg.o \
+	src/recipe.o src/closure.o src/compare.o src/cli.o src/finalize.o \
+	src/lint.o src/dbread.o src/db.o src/cmdcommon.o \
+	src/sandbox_podman.o src/build.o
 
 TESTS = t_util t_vercmp t_kv t_mtree t_spdx t_policy t_conf t_pkg \
-	t_recipe t_closure t_cli t_compare t_sandbox t_build t_fuzz
+	t_recipe t_closure t_cli t_compare t_sandbox t_build t_elf t_sig \
+	t_db t_fuzz
 
 .SUFFIXES: .c .o
 
-all: repoc repoc-build repoc-lint repoc-compare
+all: repoc repoc-build repoc-lint repoc-compare repoc-add repoc-remove repoc-key
 
 .c.o:
 	$(CC) $(STD) $(WARN) $(CFLAGS) $(CPPFLAGS) -Isrc -c -o $@ $<
 
 $(LIBOBJ) src/cmd/repoc_main.o src/cmd/build_main.o src/cmd/lint_main.o \
-	src/cmd/compare_main.o: $(HDRS)
+	src/cmd/compare_main.o src/cmd/add_main.o src/cmd/remove_main.o \
+	src/cmd/key_main.o: $(HDRS)
 
 src/sh_harness.inc: src/sh/harness.sh src/sh/tocstr.sed
 	sed -f src/sh/tocstr.sed src/sh/harness.sh > $@
@@ -71,6 +74,15 @@ repoc-lint: src/cmd/lint_main.o librepoc.a
 repoc-compare: src/cmd/compare_main.o librepoc.a
 	$(CC) $(LDFLAGS) $(CFLAGS) -o $@ src/cmd/compare_main.o librepoc.a $(LIBS)
 
+repoc-add: src/cmd/add_main.o librepoc.a
+	$(CC) $(LDFLAGS) $(CFLAGS) -o $@ src/cmd/add_main.o librepoc.a $(LIBS)
+
+repoc-remove: src/cmd/remove_main.o librepoc.a
+	$(CC) $(LDFLAGS) $(CFLAGS) -o $@ src/cmd/remove_main.o librepoc.a $(LIBS)
+
+repoc-key: src/cmd/key_main.o librepoc.a
+	$(CC) $(LDFLAGS) $(CFLAGS) -o $@ src/cmd/key_main.o librepoc.a $(LIBS)
+
 tests: librepoc.a
 	for t in $(TESTS); do \
 		$(CC) $(STD) $(WARN) $(CFLAGS) $(CPPFLAGS) -Isrc -Itest \
@@ -83,10 +95,12 @@ check: all tests
 
 install: all
 	mkdir -p $(DESTDIR)$(BINDIR)
-	cp repoc repoc-build repoc-lint repoc-compare $(DESTDIR)$(BINDIR)/
+	cp repoc repoc-build repoc-lint repoc-compare repoc-add repoc-remove repoc-key $(DESTDIR)$(BINDIR)/
 	chmod 755 $(DESTDIR)$(BINDIR)/repoc $(DESTDIR)$(BINDIR)/repoc-build \
-		$(DESTDIR)$(BINDIR)/repoc-lint $(DESTDIR)$(BINDIR)/repoc-compare
+		$(DESTDIR)$(BINDIR)/repoc-lint $(DESTDIR)$(BINDIR)/repoc-compare \
+		$(DESTDIR)$(BINDIR)/repoc-add $(DESTDIR)$(BINDIR)/repoc-remove \
+		$(DESTDIR)$(BINDIR)/repoc-key
 
 clean:
-	rm -f repoc repoc-build repoc-lint repoc-compare librepoc.a src/*.o src/cmd/*.o src/sh_harness.inc src/sh_phase.inc
+	rm -f repoc repoc-build repoc-lint repoc-compare repoc-add repoc-remove repoc-key librepoc.a src/*.o src/cmd/*.o src/sh_harness.inc src/sh_phase.inc
 	for t in $(TESTS); do rm -f test/$$t; done

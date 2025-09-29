@@ -29,6 +29,9 @@ int rp_cmd_eval_recipe(const struct rp_conf *c, const char *dir,
     struct rp_recipe *r, struct rp_err *e);
 /* "name-ver-arch" of the packages recorded under dbpath/local. */
 int rp_cmd_installed(const char *dbpath, struct rp_sl *out, struct rp_err *e);
+/* %PROVIDES% entries of all packages recorded under dbpath/local. */
+int rp_cmd_installed_provides(const char *dbpath, struct rp_sl *out,
+    struct rp_err *e);
 /* Repository name of a recipe directory: the name of its parent directory. */
 char *rp_cmd_repo_of_dir(const char *dir);
 

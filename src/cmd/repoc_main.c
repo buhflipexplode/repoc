@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: 0BSD */
 /* Copyright 2025 buhflipexplode */
 /*
- * repoc: the operations that work item W5 provides: -Qk on package files,
- * -V and -h.  The other operations (-S, -U, -R, -Q queries, -F, -D, -T) belong
- * to W7 and W8.  The license check and the comparison of two packages are the
- * separate programs repoc-lint and repoc-compare.
+ * repoc: -Qk (package/recipe verification with ELF soname and signature
+ * checks), -Dk (database verification with signature and core closure checks),
+ * -V and -h.  The client operations (-S, -U, -R, -F, -T, -Q queries) belong
+ * to work item W8.
  */
 #include "posix.h"
 
@@ -14,14 +14,16 @@
 
 #include "cli.h"
 #include "cmdcommon.h"
+#include "db.h"
 #include "lint.h"
 #include "pkg.h"
+#include "sig.h"
 #include "version.h"
 
 enum {
 	O_SYNC = 1, O_UPGRADE, O_REMOVE, O_QUERY, O_FILES, O_DATABASE, O_DEPTEST,
-	O_VERSION, O_HELP, O_CHECK, O_CONFIG, O_REPO, O_POLICY, O_QUIET,
-	O_DEBUG, O_VERBOSE, O_IGNORED
+	O_VERSION, O_HELP, O_CHECK, O_CONFIG, O_REPO, O_POLICY, O_ROOT,
+	O_QUIET, O_DEBUG, O_VERBOSE, O_IGNORED
 };
 
 struct opts {
@@ -30,6 +32,7 @@ struct opts {
 	const char *config;
 	const char *policy;
 	const char *repo;
+	const char *root;
 };
 
 static const struct rp_opt defs[] = {
@@ -46,6 +49,7 @@ static const struct rp_opt defs[] = {
 	{ "config", 0, 1, O_CONFIG },
 	{ "repo", 0, 1, O_REPO },
 	{ "policy", 0, 1, O_POLICY },
+	{ "root", 'r', 1, O_ROOT },
 	{ "quiet", 'q', 0, O_QUIET },
 	{ "debug", 0, 0, O_DEBUG },
 	{ "verbose", 'v', 0, O_VERBOSE },
@@ -60,7 +64,6 @@ on_opt(int id, const char *arg, void *ctx, struct rp_err *e)
 {
 	struct opts *o = ctx;
 
-	(void)e;
 	switch (id) {
 	case O_SYNC:
 	case O_UPGRADE:
@@ -88,6 +91,9 @@ on_opt(int id, const char *arg, void *ctx, struct rp_err *e)
 	case O_POLICY:
 		o->policy = arg;
 		break;
+	case O_ROOT:
+		o->root = arg;
+		break;
 	case O_QUIET:
 		rp_quiet = 1;
 		break;
@@ -104,12 +110,13 @@ static void
 usage(FILE *f)
 {
 	fprintf(f,
-	    "usage: repoc -Qk [--repo NAME] [--policy FILE] <package-file>...\n"
+	    "usage: repoc -Qk [--repo NAME] [--policy FILE] [--config FILE] "
+	    "[-r ROOT] <file>...\n"
+	    "       repoc -Dk [--repo NAME] [--policy FILE] [--config FILE] "
+	    "[-r ROOT] <db-file>...\n"
 	    "       repoc -V | -h\n"
-	    "The operations -S -U -R -F -D -T and the queries of -Q belong to "
-	    "later work items.\n"
-	    "The license check is the program repoc-lint and the comparison of "
-	    "two packages is\nthe program repoc-compare.\n");
+	    "The operations -S -U -R -F -T and the queries of -Q belong to "
+	    "work item W8.\n");
 }
 
 static void
@@ -122,13 +129,37 @@ print_warnings(const char *file, const struct rp_pkgfile *p)
 }
 
 static int
-cmd_check(const struct opts *o, const struct rp_sl *files)
+effective_siglevel(const struct rp_conf *conf, const char *repo, int kind,
+    int is_local)
+{
+	const char *spec = NULL;
+
+	if (is_local) {
+		spec = conf->localfilesiglevel;
+	} else {
+		if (repo != NULL) {
+			const struct rp_repo_conf *rc = rp_conf_repo(conf, repo);
+
+			if (rc != NULL && rc->siglevel != NULL)
+				spec = rc->siglevel;
+		}
+		if (spec == NULL)
+			spec = conf->siglevel;
+	}
+	return rp_siglevel_for(spec, kind);
+}
+
+static int
+cmd_check_pkg(const struct opts *o, const struct rp_sl *files)
 {
 	size_t i;
 	int status = 0;
 	struct rp_conf conf;
 	struct rp_policy pol;
+	struct rp_truststore ts;
 	struct rp_err e;
+	const char *root;
+	char *tdir;
 	int loaded = 0;
 
 	if (files->n == 0) {
@@ -139,17 +170,53 @@ cmd_check(const struct opts *o, const struct rp_sl *files)
 		rp_cli_error(&e);
 		return rp_cli_status(e.code);
 	}
+	rp_policy_init(&pol);
 	if (o->repo != NULL &&
 	    rp_cmd_load_policy(&conf, o->policy, &pol, &loaded, &e) != 0) {
 		rp_cli_error(&e);
 		rp_conf_free(&conf);
 		return rp_cli_status(e.code);
 	}
+	root = o->root != NULL ? o->root : conf.rootdir;
+	tdir = rp_trust_default_dir(root);
+	if (rp_trust_load_dir(tdir, &ts, &e) != 0) {
+		rp_cli_error(&e);
+		free(tdir);
+		if (loaded)
+			rp_policy_free(&pol);
+		rp_conf_free(&conf);
+		return rp_cli_status(e.code);
+	}
+	free(tdir);
+
 	for (i = 0; i < files->n; i++) {
 		struct rp_pkgfile p;
-		int rc = rp_pkg_read(files->v[i], 0, loaded ? rp_cmd_keep_cb : NULL,
-		    loaded ? &pol : NULL, &p, &e);
+		int siglvl = effective_siglevel(&conf, o->repo, RP_SIG_PACKAGE,
+		    o->repo == NULL);
+		int sigst = RP_SIG_SKIPPED;
+		int rc;
 
+		/*
+		 * For Optional local files when no Curve trust store has keys
+		 * (e.g. foreign Arch packages with OpenPGP .sig files), skip
+		 * signature verification; Required always checks and fails.
+		 */
+		if (siglvl == RP_SIG_REQUIRED ||
+		    (siglvl == RP_SIG_OPTIONAL && ts.nkeys > 0)) {
+			rc = rp_sig_check_file(&ts, siglvl, files->v[i], NULL,
+			    o->repo, 0, &sigst, &e);
+			if (rc != 0) {
+				rp_cli_error(&e);
+				if (status == 0)
+					status = rp_cli_status(rc);
+				continue;
+			}
+		}
+
+		rc = rp_pkg_read(files->v[i],
+		    loaded ? RP_PKG_SCAN_ELF : 0,
+		    loaded ? rp_cmd_keep_cb : NULL,
+		    loaded ? &pol : NULL, &p, &e);
 		if (rc != 0) {
 			rp_cli_error(&e);
 			if (status == 0)
@@ -165,9 +232,12 @@ cmd_check(const struct opts *o, const struct rp_sl *files)
 
 			rp_sl_init(&errs);
 			rp_sl_init(&warns);
-			rp_lint_package(&pol, &p.meta, &p.ents, rp_cmd_head_pkg, &p,
-			    conf.allow.n > 0 ? &conf.allow : NULL, is_core,
+			rp_verdict_init(&v);
+			rp_lint_package(&pol, &p.meta, &p.ents, rp_cmd_head_pkg,
+			    &p, conf.allow.n > 0 ? &conf.allow : NULL, is_core,
 			    &errs, &warns, &v);
+			rp_lint_sonames(&p.meta, &p.elfs, is_core, &errs,
+			    &warns);
 			for (k = 0; k < warns.n; k++)
 				rp_cli_warn("%s: %s", files->v[i], warns.v[k]);
 			for (k = 0; k < errs.n; k++)
@@ -179,11 +249,112 @@ cmd_check(const struct opts *o, const struct rp_sl *files)
 			rp_verdict_free(&v);
 		}
 		if (!rp_quiet)
-			printf("%s: ok (%s %s, %lu entries)\n", files->v[i],
+			printf("%s: ok (%s %s, %lu entries%s)\n", files->v[i],
 			    p.meta.name, p.meta.version,
-			    (unsigned long)p.ents.n);
+			    (unsigned long)p.ents.n,
+			    sigst == RP_SIG_VERIFIED ? ", ed25519" : "");
 		rp_pkgfile_free(&p);
 	}
+	rp_trust_free(&ts);
+	if (loaded)
+		rp_policy_free(&pol);
+	rp_conf_free(&conf);
+	return status;
+}
+
+static int
+cmd_check_db(const struct opts *o, const struct rp_sl *files)
+{
+	size_t i;
+	int status = 0;
+	struct rp_conf conf;
+	struct rp_policy pol;
+	struct rp_truststore ts;
+	struct rp_err e;
+	const char *root;
+	char *tdir;
+	int loaded = 0;
+
+	if (files->n == 0) {
+		rp_cli_errorf("no database file was given");
+		return 2;
+	}
+	if (rp_cmd_load_conf(o->config, &conf, &e) != 0) {
+		rp_cli_error(&e);
+		return rp_cli_status(e.code);
+	}
+	rp_policy_init(&pol);
+	if (rp_cmd_load_policy(&conf, o->policy, &pol, &loaded, &e) != 0) {
+		rp_cli_error(&e);
+		rp_conf_free(&conf);
+		return rp_cli_status(e.code);
+	}
+	root = o->root != NULL ? o->root : conf.rootdir;
+	tdir = rp_trust_default_dir(root);
+	if (rp_trust_load_dir(tdir, &ts, &e) != 0) {
+		rp_cli_error(&e);
+		free(tdir);
+		if (loaded)
+			rp_policy_free(&pol);
+		rp_conf_free(&conf);
+		return rp_cli_status(e.code);
+	}
+	free(tdir);
+
+	for (i = 0; i < files->n; i++) {
+		struct rp_db db;
+		char repobuf[128];
+		const char *repo = o->repo != NULL ? o->repo :
+		    rp_cmd_repo_from_db(files->v[i], repobuf, sizeof repobuf);
+		int siglvl = effective_siglevel(&conf, repo, RP_SIG_DATABASE, 0);
+		int sigst = RP_SIG_SKIPPED;
+		int rc;
+
+		if (siglvl != RP_SIG_NEVER) {
+			rc = rp_sig_check_file(&ts, siglvl, files->v[i], NULL,
+			    repo, 0, &sigst, &e);
+			if (rc != 0) {
+				rp_cli_error(&e);
+				if (status == 0)
+					status = rp_cli_status(rc);
+				continue;
+			}
+		}
+
+		rc = rp_db_read(files->v[i], repo, 0, &db, &e);
+		if (rc != 0) {
+			rp_cli_error(&e);
+			if (status == 0)
+				status = rp_cli_status(rc);
+			continue;
+		}
+
+		if (loaded && strcmp(repo, "core") == 0) {
+			struct rp_sl report;
+			size_t k;
+
+			rp_sl_init(&report);
+			rc = rp_db_verify_core(&db, &pol, NULL, 0, &report, &e);
+			for (k = 0; k < report.n; k++)
+				rp_cli_errorf("%s: %s", files->v[i],
+				    report.v[k]);
+			rp_sl_free(&report);
+			if (rc != 0) {
+				rp_cli_error(&e);
+				if (status == 0)
+					status = rp_cli_status(rc);
+				rp_db_free(&db);
+				continue;
+			}
+		}
+
+		if (!rp_quiet)
+			printf("%s: ok (%s, %lu packages%s)\n", files->v[i],
+			    repo, (unsigned long)db.n,
+			    sigst == RP_SIG_VERIFIED ? ", ed25519" : "");
+		rp_db_free(&db);
+	}
+	rp_trust_free(&ts);
 	if (loaded)
 		rp_policy_free(&pol);
 	rp_conf_free(&conf);
@@ -204,6 +375,7 @@ main(int argc, char **argv)
 	if (rc != 0) {
 		rp_cli_error(&e);
 		usage(stderr);
+		rp_sl_free(&ops);
 		return rp_cli_status(rc);
 	}
 	if (o.op == O_VERSION) {
@@ -213,11 +385,14 @@ main(int argc, char **argv)
 		usage(o.op == 0 ? stderr : stdout);
 		status = o.op == 0 ? 2 : 0;
 	} else if (o.op == O_QUERY && o.check > 0) {
-		status = cmd_check(&o, &ops);
+		status = cmd_check_pkg(&o, &ops);
+	} else if (o.op == O_DATABASE && o.check > 0) {
+		status = cmd_check_db(&o, &ops);
 	} else {
 		rp_cli_errorf("this operation is not available in this version "
-		    "(work items W7 and W8)");
+		    "(work item W8)");
 		status = 1;
 	}
+	rp_sl_free(&ops);
 	return status;
 }

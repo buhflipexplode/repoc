@@ -7,10 +7,12 @@
  */
 #include "posix.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -18,6 +20,8 @@
 #include "cli.h"
 #include "cmdcommon.h"
 #include "finalize.h"
+#include "pkg.h"
+#include "sig.h"
 #include "version.h"
 
 enum {
@@ -26,7 +30,8 @@ enum {
 	B_CLEAN, B_CLEANBUILD, B_NODEPS, B_NOEXTRACT, B_LOG, B_NOBUILD,
 	B_REPACKAGE, B_IGNOREARCH, B_CHECK, B_NOCHECK, B_NOPREPARE,
 	B_NOARCHIVE, B_SKIPCHECKSUMS, B_VERIFYSOURCE, B_GENINTEG,
-	B_QUIET_IGNORED, B_NEEDS_W7, B_NEEDS_W8
+	B_SOURCE, B_SIGN, B_KEY,
+	B_QUIET_IGNORED, B_NEEDS_W8
 };
 
 struct opts {
@@ -35,9 +40,11 @@ struct opts {
 	const char *config;
 	const char *policy;
 	const char *dbpath;
+	const char *key;
 	int printsrcinfo, packagelist, geninteg, force, version, help, fs_owner;
 	int clean, cleanbuild, noextract, log, nobuild, repackage, ignorearch;
 	int nocheck, noprepare, noarchive, skipchecksums, verifysource;
+	int source_archive, sign;
 	int quiet, has_build_opt;
 };
 
@@ -73,10 +80,10 @@ static const struct rp_opt defs[] = {
 	{ "noprogressbar", 0, 0, B_QUIET_IGNORED },
 	{ "noconfirm", 0, 0, B_QUIET_IGNORED },
 	{ "nosign", 0, 0, B_QUIET_IGNORED },
-	{ "source", 'S', 0, B_NEEDS_W7 },
-	{ "allsource", 0, 0, B_NEEDS_W7 },
-	{ "sign", 0, 0, B_NEEDS_W7 },
-	{ "key", 0, 1, B_NEEDS_W7 },
+	{ "source", 'S', 0, B_SOURCE },
+	{ "allsource", 0, 0, B_SOURCE },
+	{ "sign", 0, 0, B_SIGN },
+	{ "key", 0, 1, B_KEY },
 	{ "syncdeps", 's', 0, B_NEEDS_W8 },
 	{ "rmdeps", 'r', 0, B_NEEDS_W8 },
 	{ "install", 'i', 0, B_NEEDS_W8 },
@@ -187,10 +194,15 @@ on_opt(int id, const char *arg, void *ctx, struct rp_err *e)
 		o->verifysource = 1;
 		o->has_build_opt = 1;
 		break;
-	case B_NEEDS_W7:
-		return rp_err_set(e, RP_E_FAIL, NULL,
-		    "this option belongs to work item W7, which this version "
-		    "does not have");
+	case B_SOURCE:
+		o->source_archive = 1;
+		break;
+	case B_SIGN:
+		o->sign = 1;
+		break;
+	case B_KEY:
+		o->key = arg;
+		break;
 	case B_NEEDS_W8:
 		return rp_err_set(e, RP_E_FAIL, NULL,
 		    "this option needs the resolver and client of work item "
@@ -236,6 +248,172 @@ parse_sde(int64_t *out)
 		*out = (int64_t)time(NULL);
 	}
 	return 0;
+}
+
+static int
+read_passphrase(char *out, size_t sz, struct rp_err *e)
+{
+	size_t n = 0;
+
+	if (!isatty(0)) {
+		while (n + 1 < sz) {
+			char c;
+			ssize_t r = read(0, &c, 1);
+
+			if (r <= 0 || c == '\n')
+				break;
+			out[n++] = c;
+		}
+		while (n > 0 && out[n - 1] == '\r')
+			n--;
+		out[n] = '\0';
+		if (n == 0)
+			return rp_err_set(e, RP_E_USAGE, NULL,
+			    "empty passphrase on standard input");
+		return 0;
+	}
+	{
+		int fd = open("/dev/tty", O_RDWR | O_CLOEXEC);
+		struct termios oldt, newt;
+		const char *p = "Key passphrase: ";
+
+		if (fd < 0 || tcgetattr(fd, &oldt) != 0) {
+			if (fd >= 0)
+				close(fd);
+			return rp_err_sys(e, RP_E_SYSTEM, "/dev/tty",
+			    "cannot read passphrase from terminal");
+		}
+		newt = oldt;
+		newt.c_lflag &= ~(tcflag_t)ECHO;
+		tcsetattr(fd, TCSANOW, &newt);
+		if (write(fd, p, strlen(p)) >= 0) {
+			while (n + 1 < sz) {
+				char c;
+				ssize_t r = read(fd, &c, 1);
+
+				if (r <= 0 || c == '\n')
+					break;
+				out[n++] = c;
+			}
+			if (write(fd, "\n", 1) < 0)
+				n = 0;
+		}
+		tcsetattr(fd, TCSANOW, &oldt);
+		close(fd);
+		out[n] = '\0';
+		if (n == 0)
+			return rp_err_set(e, RP_E_USAGE, NULL,
+			    "empty passphrase");
+		return 0;
+	}
+}
+
+static int
+sign_outputs(const struct opts *o, const struct rp_sl *outfiles)
+{
+	char pass[512];
+	struct rp_err e;
+	size_t i;
+	int rc;
+
+	if (!o->sign)
+		return 0;
+	if (o->key == NULL) {
+		rp_cli_errorf("--sign requires --key <secret-key>");
+		return 2;
+	}
+	rc = read_passphrase(pass, sizeof pass, &e);
+	if (rc != 0) {
+		rp_cli_error(&e);
+		return rp_cli_status(rc);
+	}
+	for (i = 0; i < outfiles->n && rc == 0; i++) {
+		rc = rp_sig_sign_file(outfiles->v[i], NULL, o->key, pass, NULL,
+		    &e);
+		if (rc != 0)
+			rp_cli_error(&e);
+	}
+	memset(pass, 0, sizeof pass);
+	return rp_cli_status(rc);
+}
+
+static int
+run_source_archive(const struct opts *o, const struct rp_conf *conf,
+    const struct rp_policy *pol, int loaded, const char *dir)
+{
+	struct rp_recipe r;
+	struct rp_pkgspec s;
+	struct rp_err e;
+	struct rp_sl outfiles;
+	int64_t sde = 0;
+	const char *outdir, *pk;
+	char *outpath = NULL, *repo = NULL;
+	int rc, status;
+
+	status = parse_sde(&sde);
+	if (status != 0)
+		return status;
+	rc = rp_cmd_eval_recipe(conf, dir, &r, &e);
+	if (rc != 0) {
+		rp_cli_error(&e);
+		rp_recipe_free(&r);
+		return rp_cli_status(rc);
+	}
+	outdir = rp_conf_build(conf, "PKGDEST");
+	if (outdir == NULL)
+		outdir = ".";
+	if (rp_mkdir_p(outdir, 0755, &e) != 0) {
+		rp_cli_error(&e);
+		rp_recipe_free(&r);
+		return rp_cli_status(e.code);
+	}
+	outpath = rp_xprintf("%s/%s-%s.src.tar.zst", outdir, r.pkgbase,
+	    r.fullver);
+	if (!o->force && access(outpath, F_OK) == 0) {
+		rp_cli_errorf("%s: the recipe archive exists; use -f", outpath);
+		free(outpath);
+		rp_recipe_free(&r);
+		return 1;
+	}
+	rp_pkgspec_init(&s);
+	s.recipe_archive = 1;
+	s.sde = sde;
+	rc = rp_tree_walk(dir, 0, &s.ents, &e);
+	if (rc == 0) {
+		rp_pmeta_copy(&s.meta, &r.pkgs[0].meta);
+		free(s.meta.arch);
+		s.meta.arch = rp_xstrdup(rp_recipe_pkgarch(&r,
+		    rp_conf_build(conf, "CARCH")));
+		pk = rp_conf_build(conf, "PACKAGER");
+		if (pk == NULL)
+			pk = getenv("PACKAGER");
+		free(s.meta.packager);
+		s.meta.packager = rp_xstrdup(pk != NULL ? pk :
+		    "Unknown Packager");
+		rp_sl_add(&s.meta.xdata, "pkgtype=src");
+		repo = rp_cmd_repo_of_dir(dir);
+		if (loaded && repo != NULL && rp_policy_repo_listed(pol, repo))
+			rp_sl_addown(&s.meta.xdata, rp_xprintf("origin=%s",
+			    rp_policy_repo_kind(pol, repo) == RP_REPO_RECIPES ?
+			    "recipes" : "binary"));
+		rc = rp_pkg_write(&s, outpath, &e);
+	}
+	rp_sl_init(&outfiles);
+	if (rc != 0) {
+		rp_cli_error(&e);
+		status = rp_cli_status(rc);
+	} else {
+		rp_sl_add(&outfiles, outpath);
+		status = sign_outputs(o, &outfiles);
+		if (status == 0 && !rp_quiet)
+			printf("%s\n", outpath);
+	}
+	rp_sl_free(&outfiles);
+	free(repo);
+	free(outpath);
+	rp_pkgspec_free(&s);
+	rp_recipe_free(&r);
+	return status;
 }
 
 static int
@@ -316,6 +494,7 @@ run_worker_mode(const struct opts *o, const struct rp_conf *conf,
 			return rp_cli_status(e.code);
 		}
 		bp.installed = &installed;
+		bp.dbpath = o->dbpath;
 	}
 	repo = rp_cmd_repo_of_dir(dir);
 	if (loaded) {
@@ -357,8 +536,10 @@ run_worker_mode(const struct opts *o, const struct rp_conf *conf,
 		rp_cli_error(&e);
 		status = rp_cli_status(rc);
 	} else {
-		for (i = 0; i < outfiles.n; i++)
-			printf("%s\n", outfiles.v[i]);
+		status = sign_outputs(o, &outfiles);
+		if (status == 0)
+			for (i = 0; i < outfiles.n; i++)
+				printf("%s\n", outfiles.v[i]);
 	}
 	rp_sl_free(&outfiles);
 	rp_sl_free(&warns);
@@ -410,8 +591,8 @@ main(int argc, char **argv)
 
 	dir = o.dir != NULL ? o.dir : ".";
 	if (!o.printsrcinfo && !o.packagelist && !o.geninteg &&
-	    o.worker == NULL && o.dir == NULL && !o.has_build_opt &&
-	    access("PKGBUILD", F_OK) != 0) {
+	    !o.source_archive && o.worker == NULL && o.dir == NULL &&
+	    !o.has_build_opt && access("PKGBUILD", F_OK) != 0) {
 		usage(stderr);
 		return 2;
 	}
@@ -470,6 +651,13 @@ main(int argc, char **argv)
 		return rp_cli_status(e.code);
 	}
 
+	if (o.source_archive) {
+		status = run_source_archive(&o, &conf, &pol, loaded, dir);
+		rp_policy_free(&pol);
+		rp_conf_free(&conf);
+		return status;
+	}
+
 	if (o.worker != NULL) {
 		rc = rp_cmd_eval_recipe(&conf, dir, &r, &e);
 		if (rc != 0) {
@@ -526,8 +714,10 @@ main(int argc, char **argv)
 			rp_cli_error(&e);
 			status = rp_cli_status(rc);
 		} else {
-			for (i = 0; i < outfiles.n; i++)
-				printf("%s\n", outfiles.v[i]);
+			status = sign_outputs(&o, &outfiles);
+			if (status == 0)
+				for (i = 0; i < outfiles.n; i++)
+					printf("%s\n", outfiles.v[i]);
 		}
 		rp_sl_free(&outfiles);
 		rp_sl_free(&warns);

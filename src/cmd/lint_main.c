@@ -197,7 +197,8 @@ cmd_lint(const struct opts *o, const struct rp_sl *targets)
 			free(repo);
 		} else {
 			struct rp_pkgfile p;
-			int rc = rp_pkg_read(t, 0, rp_cmd_keep_cb, &pol, &p, &e);
+			int rc = rp_pkg_read(t, RP_PKG_SCAN_ELF, rp_cmd_keep_cb,
+			    &pol, &p, &e);
 
 			if (rc != 0) {
 				rp_cli_error(&e);
@@ -216,6 +217,8 @@ cmd_lint(const struct opts *o, const struct rp_sl *targets)
 				rp_lint_package(&pol, &p.meta, &p.ents, rp_cmd_head_pkg, &p,
 				    conf.allow.n > 0 ? &conf.allow : NULL, is_core,
 				    &errs, &warns, &v);
+				rp_lint_sonames(&p.meta, &p.elfs, is_core,
+				    &errs, &warns);
 				for (q = 0; q < errs.n; q++)
 					rp_cli_errorf("%s", errs.v[q]);
 				for (q = 0; q < warns.n; q++)

@@ -153,6 +153,60 @@ rp_cmd_installed(const char *dbpath, struct rp_sl *out, struct rp_err *e)
 	return 0;
 }
 
+int
+rp_cmd_installed_provides(const char *dbpath, struct rp_sl *out,
+    struct rp_err *e)
+{
+	char *dir = rp_xprintf("%s/local", dbpath);
+	DIR *d = opendir(dir);
+	struct dirent *de;
+	struct rp_sl names;
+	size_t i, j;
+
+	rp_sl_init(&names);
+	if (d == NULL) {
+		free(dir);
+		return 0;
+	}
+	while ((de = readdir(d)) != NULL)
+		if (de->d_name[0] != '.' &&
+		    strcmp(de->d_name, "ALPM_DB_VERSION") != 0)
+			rp_sl_add(&names, de->d_name);
+	closedir(d);
+	rp_sl_sort(&names);
+	for (i = 0; i < names.n; i++) {
+		char *p = rp_xprintf("%s/%s/desc", dir, names.v[i]), *txt;
+		size_t len;
+		struct rp_secs s;
+		const struct rp_sec *pv;
+
+		if (rp_read_file(p, 1u << 22, &txt, &len, e) != 0) {
+			free(p);
+			rp_sl_free(&names);
+			free(dir);
+			return e != NULL ? e->code : RP_E_SYSTEM;
+		}
+		free(p);
+		if (rp_secs_parse(txt, len, names.v[i], &s, e) != 0) {
+			free(txt);
+			rp_sl_free(&names);
+			free(dir);
+			return RP_E_VERIFY;
+		}
+		pv = rp_secs_get(&s, "PROVIDES");
+		if (pv != NULL) {
+			for (j = 0; j < pv->lines.n; j++)
+				if (!rp_sl_has(out, pv->lines.v[j]))
+					rp_sl_add(out, pv->lines.v[j]);
+		}
+		rp_secs_free(&s);
+		free(txt);
+	}
+	rp_sl_free(&names);
+	free(dir);
+	return 0;
+}
+
 char *
 rp_cmd_repo_of_dir(const char *dir)
 {

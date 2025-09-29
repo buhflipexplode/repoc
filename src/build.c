@@ -1150,6 +1150,7 @@ rp_build_worker(const struct rp_conf *conf, const struct rp_policy *pol,
 			return rc;
 		}
 		bp.installed = &installed;
+		bp.dbpath = wo->dbpath;
 	}
 	if (pol_loaded && pol != NULL) {
 		bp.pol = pol;
