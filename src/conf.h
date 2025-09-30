@@ -24,6 +24,9 @@ struct rp_conf {
 	char *dbpath;
 	char *cachedir;
 	char *logfile;
+	int dbpath_set;
+	int cachedir_set;
+	int logfile_set;
 	char *architecture;   /* "auto" or a name */
 	struct rp_sl holdpkg, ignorepkg, ignoregroup, noextract, noupgrade;
 	char *cleanmethod;
@@ -54,5 +57,14 @@ void rp_conf_build_words(const struct rp_conf *c, const char *key,
     struct rp_sl *out);
 const struct rp_repo_conf *rp_conf_repo(const struct rp_conf *c,
     const char *name);
+/*
+ * Resolves effective client paths given CLI overrides.  When root is changed
+ * from "/" and dbpath/cachedir/logfile were not explicitly configured or given
+ * on the command line, they are placed under root so nothing touches the host.
+ */
+void rp_conf_resolve_paths(const struct rp_conf *c, const char *cli_root,
+    const char *cli_dbpath, const char *cli_cachedir, const char *cli_logfile,
+    char **root_out, char **dbpath_out, char **cachedir_out,
+    char **logfile_out);
 
 #endif

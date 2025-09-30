@@ -451,6 +451,19 @@ rp_rel_matches(const struct rp_rel *r, const char *name, const char *ver)
 	return 0;
 }
 
+int
+rp_rel_matches_dep(const struct rp_rel *r, const char *name, const char *ver,
+    int ignore_ver)
+{
+	if (strcmp(r->name, name) != 0)
+		return 0;
+	if (ignore_ver || r->op == RP_OP_NONE)
+		return 1;
+	if (r->op == RP_OP_EQ && rp_ends(r->name, ".so"))
+		return ver != NULL && strcmp(ver, r->ver) == 0;
+	return rp_rel_matches(r, name, ver);
+}
+
 char *
 rp_rel_name(const char *s)
 {

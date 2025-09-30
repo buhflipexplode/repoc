@@ -121,6 +121,8 @@ void rp_sha512_update(struct rp_sha512 *c, const void *d, size_t n);
 void rp_sha512_final(struct rp_sha512 *c, unsigned char out[64]); /* frees c */
 void rp_sha512_raw(const void *d, size_t n, unsigned char out[64]);
 int rp_sha512_file(const char *path, unsigned char out[64], struct rp_err *e);
+/* MD5 is ONLY for comparing legacy %BACKUP% entries in foreign local DBs. */
+int rp_md5_file(const char *path, char out[33], struct rp_err *e);
 void rp_hex_encode(const unsigned char *in, size_t n, char *out);
 int rp_hex_decode(const char *hex, unsigned char *out, size_t outlen);
 
@@ -145,8 +147,17 @@ void rp_locale_pop(char *old);
 
 /* Lock file: created with O_EXCL; holds "pid boot-id\n". */
 int rp_lock_take(const char *path, struct rp_err *e);
+/*
+ * Client lock: detects a stale lock (same boot-id, PID does not exist).
+ * A stale lock is removed only when remove_stale != 0.
+ */
+#define STALE_LOCK_OPT "remove-stale-lock"
+int rp_lock_check_stale(const char *path, int *is_stale, long *pid_out);
+int rp_lock_take_client(const char *path, int remove_stale, struct rp_err *e);
 void rp_lock_release(const char *path);
 /* One line: time, text.  Append only. */
 int rp_log_append(const char *path, const char *fmt, ...);
+/* Effective architecture ("auto" -> uname machine).  Returns malloc'ed string. */
+char *rp_arch_resolve(const char *configured);
 
 #endif

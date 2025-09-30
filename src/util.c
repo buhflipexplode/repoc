@@ -6,11 +6,13 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <locale.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -756,6 +758,39 @@ rp_sha512_file(const char *path, unsigned char out[64], struct rp_err *e)
 	return 0;
 }
 
+int
+rp_md5_file(const char *path, char out[33], struct rp_err *e)
+{
+	EVP_MD_CTX *ctx;
+	char buf[65536];
+	unsigned char md[EVP_MAX_MD_SIZE];
+	unsigned int mdlen = 0;
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	ssize_t n;
+
+	if (fd < 0)
+		return rp_err_sys(e, RP_E_SYSTEM, path, "cannot open file");
+	ctx = EVP_MD_CTX_new();
+	if (ctx == NULL || EVP_DigestInit_ex(ctx, EVP_md5(), NULL) != 1)
+		oom();
+	while ((n = read(fd, buf, sizeof buf)) > 0) {
+		if (EVP_DigestUpdate(ctx, buf, (size_t)n) != 1)
+			oom();
+	}
+	if (n < 0) {
+		rp_err_sys(e, RP_E_SYSTEM, path, "read error");
+		close(fd);
+		EVP_MD_CTX_free(ctx);
+		return RP_E_SYSTEM;
+	}
+	close(fd);
+	if (EVP_DigestFinal_ex(ctx, md, &mdlen) != 1 || mdlen != 16)
+		oom();
+	EVP_MD_CTX_free(ctx);
+	rp_hex_encode(md, 16, out);
+	return 0;
+}
+
 /* ---- files ---- */
 
 int
@@ -948,10 +983,83 @@ rp_lock_take(const char *path, struct rp_err *e)
 	return 0;
 }
 
+int
+rp_lock_check_stale(const char *path, int *is_stale, long *pid_out)
+{
+	FILE *f;
+	char line[256], cur_id[128], lock_id[128];
+	long pid = 0;
+
+	*is_stale = 0;
+	if (pid_out != NULL)
+		*pid_out = 0;
+	f = fopen(path, "r");
+	if (f == NULL)
+		return -1;
+	if (fgets(line, sizeof line, f) == NULL) {
+		fclose(f);
+		return 0;
+	}
+	fclose(f);
+	lock_id[0] = '\0';
+	if (sscanf(line, "%ld %127s", &pid, lock_id) < 2 || pid <= 0)
+		return 0;
+	if (pid_out != NULL)
+		*pid_out = pid;
+	boot_id(cur_id, sizeof cur_id);
+	if (strcmp(cur_id, lock_id) != 0)
+		return 0;
+	if (kill((pid_t)pid, 0) != 0 && errno == ESRCH)
+		*is_stale = 1;
+	return 0;
+}
+
+int
+rp_lock_take_client(const char *path, int remove_stale, struct rp_err *e)
+{
+	int rc = rp_lock_take(path, e);
+
+	if (rc == 0)
+		return 0;
+	if (rc == RP_E_LOCK) {
+		int stale = 0;
+		long pid = 0;
+
+		if (rp_lock_check_stale(path, &stale, &pid) == 0 && stale) {
+			if (remove_stale) {
+				if (unlink(path) != 0 && errno != ENOENT)
+					return rp_err_sys(e, RP_E_LOCK, path,
+					    "cannot remove stale lock file");
+				return rp_lock_take(path, e);
+			}
+			return rp_err_set(e, RP_E_LOCK, path,
+			    "stale lock file (process %ld no longer exists); "
+			    "pass --%s to remove it",
+			    pid, STALE_LOCK_OPT);
+		}
+	}
+	return rc;
+}
+
 void
 rp_lock_release(const char *path)
 {
 	unlink(path);
+}
+
+char *
+rp_arch_resolve(const char *configured)
+{
+	if (configured != NULL && configured[0] != '\0' &&
+	    strcmp(configured, "auto") != 0)
+		return rp_xstrdup(configured);
+	{
+		struct utsname u;
+
+		if (uname(&u) == 0 && u.machine[0] != '\0')
+			return rp_xstrdup(u.machine);
+	}
+	return rp_xstrdup("x86_64");
 }
 
 int

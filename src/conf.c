@@ -467,10 +467,13 @@ parse_depth(const char *text, size_t len, const char *obj, struct rp_conf *c,
 				setstr(&c->rootdir, val);
 			} else if (strcmp(key, "DBPath") == 0) {
 				setstr(&c->dbpath, val);
+				c->dbpath_set = 1;
 			} else if (strcmp(key, "CacheDir") == 0) {
 				setstr(&c->cachedir, val);
+				c->cachedir_set = 1;
 			} else if (strcmp(key, "LogFile") == 0) {
 				setstr(&c->logfile, val);
+				c->logfile_set = 1;
 			} else if (strcmp(key, "Architecture") == 0) {
 				setstr(&c->architecture, val);
 			} else if (strcmp(key, "HoldPkg") == 0) {
@@ -586,4 +589,75 @@ rp_conf_load(const char *path, struct rp_conf *c, struct rp_err *e)
 	rc = parse_depth(data, len, path, c, e, 0);
 	free(data);
 	return rc;
+}
+
+static char *
+join_root(const char *root, const char *rel)
+{
+	size_t rl = strlen(root);
+
+	while (rl > 1 && root[rl - 1] == '/')
+		rl--;
+	while (*rel == '/')
+		rel++;
+	if (rl == 1 && root[0] == '/')
+		return rp_xprintf("/%s", rel);
+	return rp_xprintf("%.*s/%s", (int)rl, root, rel);
+}
+
+void
+rp_conf_resolve_paths(const struct rp_conf *c, const char *cli_root,
+    const char *cli_dbpath, const char *cli_cachedir, const char *cli_logfile,
+    char **root_out, char **dbpath_out, char **cachedir_out,
+    char **logfile_out)
+{
+	const char *r = cli_root != NULL ? cli_root : c->rootdir;
+	size_t rl;
+	char *norm_root;
+	int non_root;
+
+	if (r == NULL || r[0] == '\0')
+		r = "/";
+	rl = strlen(r);
+	while (rl > 1 && r[rl - 1] == '/')
+		rl--;
+	norm_root = rp_xstrndup(r, rl);
+	non_root = strcmp(norm_root, "/") != 0;
+
+	if (root_out != NULL)
+		*root_out = rp_xstrdup(norm_root);
+
+	if (dbpath_out != NULL) {
+		if (cli_dbpath != NULL)
+			*dbpath_out = rp_xstrdup(cli_dbpath);
+		else if (c->dbpath_set)
+			*dbpath_out = rp_xstrdup(c->dbpath);
+		else if (non_root)
+			*dbpath_out = join_root(norm_root, "var/lib/repoc");
+		else
+			*dbpath_out = rp_xstrdup(c->dbpath);
+	}
+	if (cachedir_out != NULL) {
+		if (cli_cachedir != NULL)
+			*cachedir_out = rp_xstrdup(cli_cachedir);
+		else if (c->cachedir_set)
+			*cachedir_out = rp_xstrdup(c->cachedir);
+		else if (non_root)
+			*cachedir_out = join_root(norm_root,
+			    "var/cache/repoc/pkg");
+		else
+			*cachedir_out = rp_xstrdup(c->cachedir);
+	}
+	if (logfile_out != NULL) {
+		if (cli_logfile != NULL)
+			*logfile_out = rp_xstrdup(cli_logfile);
+		else if (c->logfile_set)
+			*logfile_out = rp_xstrdup(c->logfile);
+		else if (non_root)
+			*logfile_out = join_root(norm_root,
+			    "var/log/repoc.log");
+		else
+			*logfile_out = rp_xstrdup(c->logfile);
+	}
+	free(norm_root);
 }

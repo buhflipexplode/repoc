@@ -63,6 +63,13 @@ void rp_rel_free(struct rp_rel *r);
  * satisfies only an unversioned relation.
  */
 int rp_rel_matches(const struct rp_rel *r, const char *name, const char *ver);
+/*
+ * Like rp_rel_matches, except soname relations ("foo.so=1-64") match the
+ * version string literally rather than by vercmp, and when ignore_ver != 0
+ * only the name is checked.
+ */
+int rp_rel_matches_dep(const struct rp_rel *r, const char *name,
+    const char *ver, int ignore_ver);
 /* Name part of a provision or relation string ("a>=1" -> "a"), malloc'ed. */
 char *rp_rel_name(const char *s);
 
