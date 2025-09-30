@@ -20,10 +20,9 @@ Still pending
      - What needs a name
      - Precedent in the design
    * - P6
-     - The signature file magic and the keyring directory and file names
-       (``repoc-key`` and signatures are work item W7). Not used yet. When W7
-       needs them, it should start with temporary identifiers that begin with
-       ``PENDING_NAME``, so that ``grep -r PENDING_NAME`` finds them.
+     - Decided by the owner: the keyring directory ``/usr/share/repoc/keyrings/``
+       with ``curve.pub``, ``curve-trusted`` and ``curve-revoked``; the signature
+       magic ``CS``; the trust-store subdirectory ``etc/repoc.d/keyrings``.
      - ``signify`` and ``minisign``; the layout of ``archlinux-keyring``
        (observed).
 
