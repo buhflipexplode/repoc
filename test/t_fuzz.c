@@ -20,11 +20,14 @@
 #include <archive_entry.h>
 
 #include "conf.h"
+#include "db.h"
+#include "elf.h"
 #include "kv.h"
 #include "mtree.h"
 #include "pkg.h"
 #include "policy.h"
 #include "recipe.h"
+#include "sig.h"
 #include "spdx.h"
 #include "test.h"
 #include "vercmp.h"
@@ -434,6 +437,67 @@ run_pkg(const char *b, size_t n)
 }
 
 static void
+run_elf(const char *b, size_t n)
+{
+	struct rp_elf el;
+
+	if (rp_elf_parse(b, n, "f", &el, NULL) == RP_ELF_OK)
+		rp_elf_free(&el);
+}
+
+static void
+run_sig_wire(const char *b, size_t n)
+{
+	unsigned char kid[8], sig[64];
+
+	(void)rp_sig_decode(b, n, "f", kid, sig, NULL);
+}
+
+static void
+run_trust_pub(const char *b, size_t n)
+{
+	struct rp_truststore ts;
+
+	rp_trust_init(&ts);
+	(void)rp_trust_parse_pub(b, n, "f", &ts, NULL);
+	rp_trust_free(&ts);
+}
+
+static void
+run_trust_trusted(const char *b, size_t n)
+{
+	struct rp_truststore ts;
+
+	rp_trust_init(&ts);
+	(void)rp_trust_parse_trusted(b, n, "f", &ts, NULL);
+	rp_trust_free(&ts);
+}
+
+static void
+run_trust_revoked(const char *b, size_t n)
+{
+	struct rp_truststore ts;
+
+	rp_trust_init(&ts);
+	(void)rp_trust_parse_revoked(b, n, "f", &ts, NULL);
+	rp_trust_free(&ts);
+}
+
+static void
+run_db(const char *b, size_t n)
+{
+	struct rp_db db;
+	FILE *f = fopen(fuzz_path, "wb");
+
+	if (f == NULL)
+		return;
+	fwrite(b, 1, n, f);
+	fclose(f);
+	if (rp_db_read(fuzz_path, "core", 0, &db, NULL) == 0)
+		rp_db_free(&db);
+}
+
+static void
 fuzz(const char *name, const char *seed, size_t seedlen,
     void (*run)(const char *, size_t), unsigned iters)
 {
@@ -525,6 +589,59 @@ main(void)
 	}
 	fuzz("package reader", tar, tl, run_pkg, iters / 3 > 0 ? iters / 3 : 1);
 	free(tar);
+	{
+		unsigned char eseed[256];
+		unsigned char sseed[RP_SIG_SIZE];
+		const char *pubseed =
+		    "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo= test\n";
+		const char *trseed = "0123456789abcdef core,extra 2027-01-01\n";
+		const char *rvseed = "fedcba9876543210 revoked\n";
+
+		memset(eseed, 0, sizeof eseed);
+		eseed[0] = 0x7f; eseed[1] = 'E'; eseed[2] = 'L'; eseed[3] = 'F';
+		eseed[4] = 2; eseed[5] = 1; eseed[6] = 1; eseed[16] = 3;
+		eseed[32] = 64; eseed[54] = 56; eseed[56] = 1;
+		eseed[64] = 1; eseed[64 + 32] = 128; eseed[64 + 40] = 128;
+		fuzz("elf reader", (const char *)eseed, sizeof eseed, run_elf,
+		    iters);
+
+		memset(sseed, 0x42, sizeof sseed);
+		sseed[0] = 'C'; sseed[1] = 'S';
+		fuzz("sig wire", (const char *)sseed, sizeof sseed,
+		    run_sig_wire, iters);
+		fuzz("trust pub", pubseed, strlen(pubseed), run_trust_pub,
+		    iters);
+		fuzz("trust trusted", trseed, strlen(trseed),
+		    run_trust_trusted, iters);
+		fuzz("trust revoked", rvseed, strlen(rvseed),
+		    run_trust_revoked, iters);
+	}
+	{
+		/* Seed a minimal database tar for fuzzing rp_db_read. */
+		struct archive *da = archive_write_new();
+		struct archive_entry *de = archive_entry_new();
+		size_t dcap = 16384, dused = 0;
+		char *dmem = rp_xmalloc(dcap);
+		const char *dtxt =
+		    "%FILENAME%\nfoo-1-1-x86_64.pkg.tar.zst\n\n%NAME%\nfoo\n\n"
+		    "%VERSION%\n1-1\n\n%ARCH%\nx86_64\n\n%LICENSE%\nMIT\n\n";
+
+		archive_write_set_format_pax_restricted(da);
+		archive_write_add_filter_none(da);
+		archive_write_open_memory(da, dmem, dcap, &dused);
+		archive_entry_update_pathname_utf8(de, "foo-1-1/desc");
+		archive_entry_set_filetype(de, AE_IFREG);
+		archive_entry_set_perm(de, 0644);
+		archive_entry_set_size(de, (la_int64_t)strlen(dtxt));
+		archive_write_header(da, de);
+		archive_write_data(da, dtxt, strlen(dtxt));
+		archive_entry_free(de);
+		archive_write_close(da);
+		archive_write_free(da);
+		fuzz("db reader", dmem, dused, run_db,
+		    iters / 3 > 0 ? iters / 3 : 1);
+		free(dmem);
+	}
 	unlink(fuzz_path);
 	return t_done();
 }
