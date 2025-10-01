@@ -18,7 +18,7 @@ WARN = -Wall -Wextra -Werror -pedantic
 CFLAGS = -O2
 CPPFLAGS =
 LDFLAGS =
-LIBS = -larchive -lcrypto -lzstd -lz
+LIBS = -larchive -lcrypto -lzstd -lz -lcurl
 
 PREFIX = /usr/local
 BINDIR = $(PREFIX)/bin
@@ -29,8 +29,8 @@ HDRS = src/posix.h src/util.h src/version.h src/vercmp.h \
 	src/elf.h src/sig.h src/pkg.h src/recipe.h src/closure.h src/compare.h \
 	src/cli.h src/lint.h src/dbread.h src/db.h src/cmdcommon.h \
 	src/finalize.h src/sandbox_podman.h src/build.h \
-	src/localdb.h src/sync.h src/resolve.h src/scriptlet.h src/trans.h \
-	src/query.h \
+	src/localdb.h src/fetch.h src/sync.h src/resolve.h src/scriptlet.h \
+	src/trans.h src/query.h \
 	src/sh_harness.inc src/sh_phase.inc
 
 LIBOBJ = src/util.o src/vercmp.o src/kv.o src/mtree.o src/spdx.o \
@@ -38,8 +38,8 @@ LIBOBJ = src/util.o src/vercmp.o src/kv.o src/mtree.o src/spdx.o \
 	src/recipe.o src/closure.o src/compare.o src/cli.o src/finalize.o \
 	src/lint.o src/dbread.o src/db.o src/cmdcommon.o \
 	src/sandbox_podman.o src/build.o \
-	src/localdb.o src/sync.o src/resolve.o src/scriptlet.o src/trans.o \
-	src/query.o
+	src/localdb.o src/fetch.o src/sync.o src/resolve.o src/scriptlet.o \
+	src/trans.o src/query.o
 
 TESTS = t_util t_vercmp t_kv t_mtree t_spdx t_policy t_conf t_pkg \
 	t_recipe t_closure t_cli t_compare t_sandbox t_build t_elf t_sig \

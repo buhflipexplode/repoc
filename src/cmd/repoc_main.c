@@ -660,7 +660,7 @@ cmd_sync(const struct opts *o, const struct rp_sl *targets)
 			return rp_cli_status(rc);
 		}
 		rc = rp_sync_refresh(&cx.conf, &cx.pol, cx.pol_loaded, &cx.ts,
-		    cx.dbpath, cx.arch, 0, &notes, &e);
+		    cx.dbpath, cx.arch, 0, o->refresh >= 2, &notes, &e);
 		rp_lock_release(lck);
 		free(lck);
 		print_sl_notes(&notes);
@@ -1199,7 +1199,7 @@ cmd_files(const struct opts *o, const struct rp_sl *targets)
 			return rp_cli_status(rc);
 		}
 		rc = rp_sync_refresh(&cx.conf, &cx.pol, cx.pol_loaded, &cx.ts,
-		    cx.dbpath, cx.arch, 1, &notes, &e);
+		    cx.dbpath, cx.arch, 1, o->refresh >= 2, &notes, &e);
 		rp_lock_release(lck);
 		free(lck);
 		print_sl_notes(&notes);

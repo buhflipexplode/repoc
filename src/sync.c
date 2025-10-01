@@ -10,6 +10,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "fetch.h"
+#include "pkg.h"
 #include "sync.h"
 
 int
@@ -104,24 +106,27 @@ percent_encode_colon(const char *s)
 }
 
 int
-rp_sync_server_dir(const char *server, const char *repo, const char *arch,
-    char **dir_out, struct rp_err *e)
+rp_sync_server_parse(const char *server, const char *repo, const char *arch,
+    int *is_remote_out, char **base_out, struct rp_err *e)
 {
 	char *exp = expand_server(server, repo, arch);
 	const char *scheme = strstr(exp, "://");
 	char *res;
 	size_t n;
 
-	*dir_out = NULL;
+	*base_out = NULL;
+	*is_remote_out = 0;
 	if (scheme != NULL) {
-		if (rp_starts(exp, "file://")) {
+		if (rp_starts(exp, "http://") || rp_starts(exp, "https://")) {
+			*is_remote_out = 1;
+			res = exp;
+		} else if (rp_starts(exp, "file://")) {
 			res = percent_decode(exp + 7);
 			free(exp);
 		} else {
 			int rc = rp_err_set(e, RP_E_NETWORK, exp,
-			    "remote downloads are not available in this build "
-			    "(libcurl is not linked); only local directories "
-			    "and file:// URLs are supported");
+			    "unsupported Server URL scheme (supported: local "
+			    "path, file://, http://, https://)");
 
 			free(exp);
 			return rc;
@@ -130,9 +135,34 @@ rp_sync_server_dir(const char *server, const char *repo, const char *arch,
 		res = exp;
 	}
 	n = strlen(res);
-	while (n > 1 && res[n - 1] == '/')
+	while (n > 1 && res[n - 1] == '/') {
+		if (*is_remote_out && n >= 3 && res[n - 2] == '/' &&
+		    res[n - 3] == ':')
+			break;
 		res[--n] = '\0';
-	*dir_out = res;
+	}
+	*base_out = res;
+	return 0;
+}
+
+int
+rp_sync_server_dir(const char *server, const char *repo, const char *arch,
+    char **dir_out, struct rp_err *e)
+{
+	int is_remote = 0;
+	char *base = NULL;
+	int rc = rp_sync_server_parse(server, repo, arch, &is_remote, &base, e);
+
+	*dir_out = NULL;
+	if (rc != 0)
+		return rc;
+	if (is_remote) {
+		rc = rp_err_set(e, RP_E_NETWORK, base,
+		    "expected a local directory or file:// URL");
+		free(base);
+		return rc;
+	}
+	*dir_out = base;
 	return 0;
 }
 
@@ -213,7 +243,7 @@ copy_to_temp(const char *src, const char *dst_dir, char **tmp_out,
 static int
 refresh_one_repo(const struct rp_conf *conf, const struct rp_policy *pol,
     int pol_loaded, const struct rp_truststore *ts, const char *sync_dir,
-    const char *arch, const struct rp_repo_conf *rcfg, int files_db,
+    const char *arch, const struct rp_repo_conf *rcfg, int files_db, int force,
     struct rp_sl *notes, struct rp_err *e)
 {
 	const char *repo = rcfg->name;
@@ -223,9 +253,11 @@ refresh_one_repo(const struct rp_conf *conf, const struct rp_policy *pol,
 	char *tmp_db = NULL, *tmp_sig = NULL;
 	int siglvl = rp_sync_effective_siglevel(conf, repo, RP_SIG_DATABASE, 0);
 	int sigst = RP_SIG_SKIPPED;
-	int fetched = 0, rc = 0;
+	int fetched = 0, not_mod = 0, rc = 0;
 	size_t s;
 	struct rp_err last_e;
+	struct stat dst_st;
+	time_t ims = 0;
 
 	rp_err_clear(&last_e);
 	if (rcfg->servers.n == 0) {
@@ -234,35 +266,90 @@ refresh_one_repo(const struct rp_conf *conf, const struct rp_policy *pol,
 		return rp_err_set(e, RP_E_CONFIG, repo,
 		    "repository has no Server configured");
 	}
+	if (!force && stat(dst, &dst_st) == 0 && S_ISREG(dst_st.st_mode))
+		ims = dst_st.st_mtime;
 
 	for (s = 0; s < rcfg->servers.n; s++) {
-		char *sdir = NULL, *src_db = NULL, *src_sig = NULL;
+		int is_remote = 0;
+		char *base = NULL;
 
-		rc = rp_sync_server_dir(rcfg->servers.v[s], repo, arch, &sdir,
-		    &last_e);
+		rc = rp_sync_server_parse(rcfg->servers.v[s], repo, arch,
+		    &is_remote, &base, &last_e);
 		if (rc != 0)
 			continue;
-		src_db = rp_xprintf("%s/%s.%s", sdir, repo, ext);
-		if (access(src_db, R_OK) != 0) {
-			/* Fallback to .<ext>.tar.zst if alias symlink absent. */
+
+		if (is_remote) {
+			struct rp_fetch_opts fo;
+			char *url = rp_xprintf("%s/%s.%s", base, repo, ext);
+			int frc;
+
+			memset(&fo, 0, sizeof fo);
+			fo.max_bytes = RP_DB_MAXFILE;
+			fo.if_modified_since = ims;
+			frc = rp_fetch_to_temp(url, sync_dir, &fo, &tmp_db,
+			    NULL, NULL, NULL, &last_e);
+			if (frc == RP_FETCH_NOT_MODIFIED) {
+				free(url);
+				free(base);
+				not_mod = 1;
+				fetched = 1;
+				break;
+			}
+			if (frc == RP_FETCH_OK) {
+				if (siglvl != RP_SIG_NEVER) {
+					struct rp_fetch_opts sfo;
+					char *surl = rp_xprintf("%s.sig", url);
+					int sfrc;
+
+					memset(&sfo, 0, sizeof sfo);
+					sfo.max_bytes = 4096;
+					sfo.allow_404 = 1;
+					sfrc = rp_fetch_to_temp(surl, sync_dir,
+					    &sfo, &tmp_sig, NULL, NULL, NULL,
+					    &last_e);
+					free(surl);
+					if (sfrc < 0) {
+						unlink(tmp_db);
+						free(tmp_db);
+						tmp_db = NULL;
+						free(url);
+						free(base);
+						continue;
+					}
+				}
+				free(url);
+				free(base);
+				fetched = 1;
+				break;
+			}
+			free(url);
+			free(base);
+		} else {
+			char *src_db = rp_xprintf("%s/%s.%s", base, repo, ext);
+			char *src_sig = NULL;
+
+			if (access(src_db, R_OK) != 0) {
+				/* Fallback to .<ext>.tar.zst if alias symlink absent. */
+				free(src_db);
+				src_db = rp_xprintf("%s/%s.%s.tar.zst", base,
+				    repo, ext);
+			}
+			rc = copy_to_temp(src_db, sync_dir, &tmp_db, NULL, NULL,
+			    &last_e);
+			if (rc == 0) {
+				src_sig = rp_xprintf("%s.sig", src_db);
+				if (access(src_sig, R_OK) == 0)
+					(void)copy_to_temp(src_sig, sync_dir,
+					    &tmp_sig, NULL, NULL, NULL);
+				free(src_sig);
+				free(src_db);
+				free(base);
+				fetched = 1;
+				break;
+			}
 			free(src_db);
-			src_db = rp_xprintf("%s/%s.%s.tar.zst", sdir, repo, ext);
+			free(base);
 		}
-		rc = copy_to_temp(src_db, sync_dir, &tmp_db, NULL, NULL,
-		    &last_e);
-		if (rc == 0) {
-			src_sig = rp_xprintf("%s.sig", src_db);
-			if (access(src_sig, R_OK) == 0)
-				(void)copy_to_temp(src_sig, sync_dir, &tmp_sig,
-				    NULL, NULL, NULL);
-			free(src_sig);
-			free(src_db);
-			free(sdir);
-			fetched = 1;
-			break;
-		}
-		free(src_db);
-		free(sdir);
 	}
 	if (!fetched) {
 		if (e != NULL)
@@ -270,6 +357,14 @@ refresh_one_repo(const struct rp_conf *conf, const struct rp_policy *pol,
 		free(dst);
 		free(dst_sig);
 		return last_e.code != 0 ? last_e.code : RP_E_NETWORK;
+	}
+	if (not_mod) {
+		if (notes != NULL)
+			rp_sl_addown(notes, rp_xprintf("%s.%s is up to date",
+			    repo, ext));
+		free(dst);
+		free(dst_sig);
+		return 0;
 	}
 
 	/* Verify database signature before parsing anything. */
@@ -373,7 +468,8 @@ fail:
 int
 rp_sync_refresh(const struct rp_conf *conf, const struct rp_policy *pol,
     int pol_loaded, const struct rp_truststore *ts, const char *dbpath,
-    const char *arch, int files_db, struct rp_sl *notes, struct rp_err *e)
+    const char *arch, int files_db, int force, struct rp_sl *notes,
+    struct rp_err *e)
 {
 	char *sync_dir = rp_xprintf("%s/sync", dbpath);
 	size_t i;
@@ -390,7 +486,7 @@ rp_sync_refresh(const struct rp_conf *conf, const struct rp_policy *pol,
 		    RP_REPO_RECIPES)
 			continue;
 		rc = refresh_one_repo(conf, pol, pol_loaded, ts, sync_dir,
-		    arch, &conf->repos[i], files_db, notes, e);
+		    arch, &conf->repos[i], files_db, force, notes, e);
 		if (rc != 0) {
 			free(sync_dir);
 			return rc;
@@ -542,37 +638,79 @@ rp_sync_fetch_pkg(const struct rp_conf *conf, const struct rp_truststore *ts,
 
 	rp_err_clear(&last_e);
 	for (s = 0; s < rcfg->servers.n; s++) {
-		char *sdir = NULL, *src = NULL, *src_sig = NULL;
+		int is_remote = 0;
+		char *base = NULL;
 		char *tmp_pkg = NULL, *tmp_sig = NULL;
 		uint64_t fsize = 0;
 		char sha[65];
 
-		rc = rp_sync_server_dir(rcfg->servers.v[s], repo, arch, &sdir,
-		    &last_e);
+		rc = rp_sync_server_parse(rcfg->servers.v[s], repo, arch,
+		    &is_remote, &base, &last_e);
 		if (rc != 0)
 			continue;
-		src = rp_xprintf("%s/%s", sdir, ent->filename);
-		if (access(src, R_OK) != 0 && strchr(ent->filename, ':') != NULL) {
-			char *enc = percent_encode_colon(ent->filename);
 
-			free(src);
-			src = rp_xprintf("%s/%s", sdir, enc);
+		if (is_remote) {
+			struct rp_fetch_opts fo;
+			char *enc = percent_encode_colon(ent->filename);
+			char *url = rp_xprintf("%s/%s", base, enc);
+			int frc;
+
 			free(enc);
-		}
-		rc = copy_to_temp(src, cachedir, &tmp_pkg, &fsize, sha,
-		    &last_e);
-		if (rc != 0) {
+			free(base);
+			memset(&fo, 0, sizeof fo);
+			fo.max_bytes = RP_PKG_MAXFILE;
+			frc = rp_fetch_to_temp(url, cachedir, &fo, &tmp_pkg,
+			    &fsize, sha, NULL, &last_e);
+			if (frc != RP_FETCH_OK) {
+				free(url);
+				continue;
+			}
+			if (siglvl != RP_SIG_NEVER) {
+				struct rp_fetch_opts sfo;
+				char *surl = rp_xprintf("%s.sig", url);
+				int sfrc;
+
+				memset(&sfo, 0, sizeof sfo);
+				sfo.max_bytes = 4096;
+				sfo.allow_404 = 1;
+				sfrc = rp_fetch_to_temp(surl, cachedir, &sfo,
+				    &tmp_sig, NULL, NULL, NULL, &last_e);
+				free(surl);
+				if (sfrc < 0) {
+					unlink(tmp_pkg);
+					free(tmp_pkg);
+					free(url);
+					continue;
+				}
+			}
+			free(url);
+		} else {
+			char *src = rp_xprintf("%s/%s", base, ent->filename);
+			char *src_sig = NULL;
+
+			if (access(src, R_OK) != 0 &&
+			    strchr(ent->filename, ':') != NULL) {
+				char *enc = percent_encode_colon(ent->filename);
+
+				free(src);
+				src = rp_xprintf("%s/%s", base, enc);
+				free(enc);
+			}
+			rc = copy_to_temp(src, cachedir, &tmp_pkg, &fsize, sha,
+			    &last_e);
+			if (rc != 0) {
+				free(src);
+				free(base);
+				continue;
+			}
+			src_sig = rp_xprintf("%s.sig", src);
+			if (access(src_sig, R_OK) == 0)
+				(void)copy_to_temp(src_sig, cachedir, &tmp_sig,
+				    NULL, NULL, NULL);
+			free(src_sig);
 			free(src);
-			free(sdir);
-			continue;
+			free(base);
 		}
-		src_sig = rp_xprintf("%s.sig", src);
-		if (access(src_sig, R_OK) == 0)
-			(void)copy_to_temp(src_sig, cachedir, &tmp_sig, NULL,
-			    NULL, NULL);
-		free(src_sig);
-		free(src);
-		free(sdir);
 
 		{
 			char *check_sig = tmp_sig != NULL ? tmp_sig :
