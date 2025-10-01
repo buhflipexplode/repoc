@@ -162,7 +162,7 @@ HoldPkg = oksh-mock
 Server = file://$T/repo
 CONF
 
-# ---- 1. Sync gap: remote https:// URL fails cleanly with status 4
+# ---- 1. Unsupported Server URL scheme fails cleanly with network status 4
 cat > "$T/remote.conf" <<CONF
 [options]
 RootDir = $ROOT
@@ -172,10 +172,10 @@ LogFile = $LOGF
 PolicyFile = $POLICY
 SigLevel = Never
 [core]
-Server = https://example.invalid/\$repo/\$arch
+Server = ftp://example.invalid/\$repo/\$arch
 CONF
-status "remote https:// sync fails with network status 4" 4 "$REPOC" --config "$T/remote.conf" -Sy
-has "remote error explains libcurl is not linked" "$T/err" "libcurl"
+status "unsupported ftp:// sync fails with network status 4" 4 "$REPOC" --config "$T/remote.conf" -Sy
+has "unsupported scheme error mentions scheme" "$T/err" "unsupported Server URL scheme"
 
 # ---- 2. Sync (-Sy) with SigLevel = Required, wrong-key/tampered refusal
 status "repoc -Sy succeeds with valid signed file:// repo" 0 "$REPOC" --config "$T/client.conf" -Sy
