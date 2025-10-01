@@ -68,7 +68,7 @@ status "repoc-compare -V" 0 "$RCOMPARE" -V
 has "repoc-compare -V prints the version" "$T/out" "^repoc-compare "
 status "repoc-compare -h" 0 "$RCOMPARE" -h
 status "repoc-compare with an unknown option" 2 "$RCOMPARE" --nosuchoption
-status "repoc -S is not available yet" 1 "$REPOC" -S foo
+status "repoc -S with unknown target returns resolution status 7" 7 "$REPOC" --root "$T/emptyroot" -S foo
 status "repoc-build -V" 0 "$RBUILD" -V
 status "repoc-build without a mode" 2 "$RBUILD"
 status "repoc-build -s needs the driver" 1 "$RBUILD" -s
