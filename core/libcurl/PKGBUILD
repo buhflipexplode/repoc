@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: 0BSD
+# Copyright 2025 buhflipexplode
+#
+# Curve core recipe for libcurl 8.23.0 (ADR 0040).
+pkgname=libcurl
+pkgver=8.23.0
+pkgrel=1
+pkgdesc='URL transfer library (HTTP and HTTPS via OpenSSL)'
+url='https://curl.se/'
+arch='x86_64'
+license='curl'
+depends='libssl.so=3-64 libcrypto.so=3-64 libz.so=1-64 libc.so=6-64'
+provides='libcurl.so=4-64'
+options='!strip'
+source='https://curl.se/download/curl-8.23.0.tar.gz'
+sha256sums='e3de77cfa6367083c776a26647fc9f633b538c06c3baa73d931a252ac8f72b49'
+
+build() {
+	cd "curl-$pkgver" || return 1
+	./configure \
+		--prefix=/usr \
+		--enable-shared \
+		--disable-static \
+		--with-openssl \
+		--without-ca-bundle \
+		--without-ca-path \
+		--with-ca-fallback \
+		--with-zlib \
+		--without-brotli \
+		--without-zstd \
+		--without-libpsl \
+		--without-libidn2 \
+		--without-libgsasl \
+		--without-nghttp2 \
+		--without-nghttp3 \
+		--without-ngtcp2 \
+		--without-quiche \
+		--without-libssh2 \
+		--without-libssh \
+		--without-gssapi \
+		--without-libuv \
+		--disable-ldap \
+		--disable-ldaps \
+		--disable-rtsp \
+		--disable-dict \
+		--disable-telnet \
+		--disable-tftp \
+		--disable-pop3 \
+		--disable-imap \
+		--disable-smtp \
+		--disable-gopher \
+		--disable-mqtt \
+		--disable-ftp \
+		--disable-ntlm \
+		--disable-sspi \
+		--disable-websockets \
+		--disable-docs \
+		--disable-manual \
+		--enable-http \
+		--enable-file \
+		--enable-ipv6
+	make
+}
+
+package() {
+	cd "curl-$pkgver" || return 1
+	make DESTDIR="$pkgdir" install
+	install -Dm644 COPYING "$pkgdir/usr/share/licenses/$pkgname/COPYING"
+}
