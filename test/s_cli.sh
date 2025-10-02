@@ -108,7 +108,7 @@ status "a missing prepared directory" 8 "$RBUILD" --config "$T/build.conf" -D "$
 P1=$T/out-pkgs/probe-2:1.2.3-4-x86_64.pkg.tar.zst
 status "repoc -Qk accepts a package of repoc" 0 "$REPOC" -Qk "$P1"
 status "repoc -Qk accepts two packages" 0 "$REPOC" -Qk "$P1" "$T/out-pkgs/probe-extra-2:1.2.3-4-x86_64.pkg.tar.zst"
-status "repoc -Qk without a file" 2 "$REPOC" -Qk
+status "repoc -Qk without a file" 2 "$REPOC" --root "$T/emptyroot" -Qk
 cp "$P1" "$T/damaged.pkg.tar.zst"
 printf 'X' | dd of="$T/damaged.pkg.tar.zst" bs=1 seek=300 conv=notrunc 2>/dev/null
 status "repoc -Qk refuses a damaged file" 5 "$REPOC" -Qk "$T/damaged.pkg.tar.zst"

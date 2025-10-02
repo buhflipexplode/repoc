@@ -41,7 +41,7 @@ status "repoc-add missing args" 2 "$RADD"
 status "repoc-remove -V" 0 "$RREM" -V
 status "repoc-remove -h" 0 "$RREM" -h
 status "repoc-remove missing args" 2 "$RREM"
-status "repoc -Dk missing args" 2 "$REPOC" -Dk
+status "repoc -Dk missing args" 2 "$REPOC" --root "$T/emptyroot" -Dk
 
 # ---- Key tool: --init, --generate-key, --import, --list-keys, --sign, --verify, --populate, --delete
 ROOT=$T/root

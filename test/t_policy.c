@@ -50,10 +50,10 @@ test_parse(const char *path)
 	struct rp_err e;
 
 	CHECK_INT(rp_policy_load(path, &pol, &e), 0);
-	CHECK_INT(pol.permitted.n, 13);
+	CHECK_INT(pol.permitted.n, 14);
 	CHECK_INT(pol.prohibited.n, 9);
 	CHECK_INT(pol.nexc, 8);
-	CHECK_INT(pol.nnotice, 3);
+	CHECK_INT(pol.nnotice, 4);
 	CHECK_INT(pol.nrepo, 3);
 	CHECK_INT(rp_policy_repo_kind(&pol, "core"), RP_REPO_BINARY);
 	CHECK_INT(rp_policy_repo_kind(&pol, "extra"), RP_REPO_RECIPES);
@@ -63,6 +63,8 @@ test_parse(const char *path)
 	CHECK(!rp_policy_repo_listed(&pol, "mine"));
 	CHECK_STR(pol.notice[0].marker, "Caldera International");
 	CHECK_STR(pol.notice[2].path, "usr/share/licenses/credere-awk/awk.LICENSE");
+	CHECK_STR(pol.notice[3].path, "usr/share/licenses/libcurl/COPYING");
+	CHECK_STR(pol.notice[3].marker, "Daniel Stenberg");
 
 	CHECK(parse_fails("bogus x\n"));
 	CHECK(parse_fails("permitted\n"));
@@ -126,6 +128,8 @@ test_verdicts(void)
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "LicenseRef-Other"),
 	    RP_RANK_UNKNOWN);
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "LicenseRef-Public-Domain"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("libcurl", RP_SCOPE_SHIPPED, NULL, "curl"),
 	    RP_RANK_PERMITTED);
 	/* the exception makes the atom a different atom */
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "Apache-2.0 WITH LLVM-exception"),
