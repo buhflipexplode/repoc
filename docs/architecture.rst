@@ -21,8 +21,13 @@ Rules of the code
   wrappers, which stop the program with status 10.
 * Every reader has limits (sizes, counts, nesting, line length) and reports the
   one that was exceeded.
-* Linked libraries: libarchive, libzstd, zlib, libcrypto (SHA-256 only in this
-  work item). No ``libelf``, no network library.
+* Linked libraries: ``libarchive``, ``libzstd``, ``zlib``, ``libcrypto``
+  (OpenSSL, Apache-2.0; SHA-256 and Ed25519), and ``libcurl`` (``curl``
+  license, SPDX ``curl``, an MIT-style license with a no-advertising clause;
+  audited and permitted by Curve's license policy). ``libcurl`` is built with
+  OpenSSL TLS (``libssl``/``libcrypto``) and ``zlib``, with all optional
+  libraries and non-HTTP protocols disabled (see ``SOURCES.rst``). No
+  ``libelf``.
 
 Modules
 =======
@@ -59,6 +64,11 @@ Modules
    * - ``meta.c``
      - The package metadata record that recipes, packages and database entries
        share; the ``.PKGINFO`` reader and writer order.
+   * - ``elf.c``
+     - Direct ELF64 parser for ``DT_SONAME`` and ``DT_NEEDED`` (no ``libelf``).
+   * - ``sig.c``
+     - Ed25519 signing and verification (signature magic ``CS``) and trust-store
+       loading under ``etc/repoc.d/keyrings``.
    * - ``pkg.c``
      - Entries, the ownership table, the tree walk, the archive writer and the
        verifying reader.
@@ -76,6 +86,9 @@ Modules
      - Comparison of two packages.
    * - ``dbread.c``
      - Read-only access to sync databases (used by the closure walk and tests).
+   * - ``db.c``
+     - Sync database reader and atomic writer (``.db.tar.zst`` and
+       ``.files.tar.zst``), with rollback tracking and signature verification.
    * - ``sandbox_podman.c``
      - Rootless Podman sandbox backend: argv builder, SELinux ``:Z`` detection,
        image digest inspection, ``--cidfile`` cleanup, signal/timeout/OOM
@@ -84,11 +97,38 @@ Modules
      - Build driver and in-sandbox worker: sandboxed recipe evaluation, source
        verification and libarchive extraction, phase execution with logs,
        driver-side strict verification and ``PKGDEST`` delivery.
+   * - ``localdb.c``
+     - Atomic local database reader/writer (``desc``, ``files``, ``mtree``,
+       ``install``) under the database lock.
+   * - ``fetch.c``
+     - Single-threaded ``curl_multi`` HTTP/HTTPS downloader: protocols locked to
+       ``http,https``, unconditional TLS certificate chain and host-name
+       verification (TLS 1.2+), bounded transfers, streaming SHA-256,
+       ``If-Modified-Since`` (HTTP 304) and atomic temporary-file handling.
+   * - ``sync.c``
+     - Sync server resolution (local directory, ``file://``, ``http://``,
+       ``https://`` with ``$repo``/``$arch`` expansion), database refresh,
+       package download and cache verification (``SigLevel``, ``csize``,
+       ``sha256sum``, rollback and ``core`` closure checks).
+   * - ``resolve.c``
+     - Dependency resolver supporting versioned ``depends``, ``provides``,
+       ``conflicts`` and ``replaces``, topological ordering and reverse
+       dependency closure for removal.
+   * - ``scriptlet.c``
+     - Package install scriptlet execution with the design's arguments,
+       chroot/root working directory and failure semantics.
+   * - ``trans.c``
+     - Install (``-S``, ``-U``) and remove (``-R``) transactions: resolve,
+       file-conflict check, extraction with ``.repocnew``/``.repocsave`` backup
+       handling, scriptlets and atomic local database update.
+   * - ``query.c``
+     - Query and database operations (``-Q``, ``-F``, ``-D``, ``-T``).
    * - ``cli.c``, ``cmdcommon.c``
      - Option parser, diagnostics, exit status; configuration and policy
        loading shared by the programs.
    * - ``cmd/``
-     - ``repoc``, ``repoc-build``, ``repoc-lint`` and ``repoc-compare``.
+     - ``repoc``, ``repoc-build``, ``repoc-lint``, ``repoc-compare``,
+       ``repoc-add``, ``repoc-remove`` and ``repoc-key``.
 
 The package writer
 ==================
@@ -171,12 +211,6 @@ Deviations from the design
   the libarchive gzip filter. zlib is a listed dependency, the header bytes are
   then exactly those of the probe packages, and the output does not depend on
   the libarchive version.
-* ``elf.c``, ``sig.c``, ``db.c`` (the database writer) and the soname scan are
-  work item W7 in the design and are not in this tree. A package built here has
-  no soname relations added to ``depend`` and ``provides``.
-* ``finalize.c``, ``lint.c``, ``closure.c`` and ``dbread.c`` are W7 modules in
-  the design. They are here because the build, the license check of recipes
-  and packages (``repoc-lint``), and the oracle tests need them.
 * The ``strip`` option is accepted but not applied (it needs the tools of the
   build image); a warning is printed. ``zipman``, ``docs``, ``libtool``,
   ``staticlibs``, ``emptydirs`` and ``purge`` are applied. ``staticlibs``
