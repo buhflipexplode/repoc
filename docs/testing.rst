@@ -78,10 +78,10 @@ runs ``test/run.sh``, which runs every ``test/t_*`` binary and every
        image handling.
    * - ``t_build``
      - Build driver and worker: source parsing/verification/``--geninteg``,
-       libarchive unpacking (``noextract``, path-traversal rejection), clean
-       phase environment and logs, reproducible ``Sandbox = current`` builds,
-       ``Sandbox = podman`` evaluation and driver-side strict rejection of
-       tampered worker output.
+       remote fetch size limit and ``SKIP`` caching, libarchive unpacking
+       (``noextract``, path-traversal rejection), clean phase environment and
+       logs, reproducible ``Sandbox = current`` builds, ``Sandbox = podman``
+       evaluation and driver-side strict rejection of tampered worker output.
    * - ``t_fuzz``
      - Mutation fuzzing of the key, section, mtree, expression, policy,
        configuration, harness-record, ownership, version, gzip and package
@@ -92,6 +92,19 @@ runs ``test/run.sh``, which runs every ``test/t_*`` binary and every
        the finalize step, ``-Qk``, ``repoc-lint`` (``core``, ``extra``,
        allow-list, notices, closure), ``repoc-compare``, and the W6 build
        driver and Podman sandbox flows (149 tests).
+   * - ``s_http.sh``
+     - HTTP and HTTPS sync and package download via ``libcurl`` against local
+       loopback servers with container-generated self-signed certificates
+       (HTTPS success, conditional 304, untrusted CA and host-name failures,
+       HTTP/HTTPS 404, plain HTTP, corrupted package rejection).
+   * - ``s_build_fetch.sh``
+     - Remote ``http://`` and ``https://`` source fetching in ``repoc-build``
+       against local loopback servers with container-generated self-signed
+       certificates: fetch into missing ``SRCDEST`` and cache hit on second
+       build, filename cache fallback, HTTPS 302 redirect, digest mismatch
+       (``RP_E_VERIFY``) with cleanup, HTTP/HTTPS 404 and 500 and TLS errors
+       (``RP_E_NETWORK``) with cleanup, ``file://`` and local sources, and
+       ``-g`` / ``--geninteg``.
 
 Oracle tests
 ============

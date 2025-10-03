@@ -2,10 +2,15 @@
 /* Copyright 2025 buhflipexplode */
 #include "posix.h"
 
+#include <arpa/inet.h>
+#include <dirent.h>
+#include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <archive.h>
@@ -14,6 +19,7 @@
 #include "build.h"
 #include "compare.h"
 #include "conf.h"
+#include "fetch.h"
 #include "pkg.h"
 #include "policy.h"
 #include "test.h"
@@ -472,12 +478,128 @@ test_podman_eval_and_driver(void)
 	rp_build_rm_tree(dir);
 }
 
+static int
+dir_has_entries(const char *path)
+{
+	DIR *d = opendir(path);
+	struct dirent *de;
+	int found = 0;
+
+	if (d == NULL)
+		return 0;
+	while ((de = readdir(d)) != NULL) {
+		if (strcmp(de->d_name, ".") != 0 &&
+		    strcmp(de->d_name, "..") != 0) {
+			found = 1;
+			break;
+		}
+	}
+	closedir(d);
+	return found;
+}
+
+static void
+test_fetch_loopback_limits(void)
+{
+	char dir[] = "/tmp/rp-t-fetch-XXXXXX";
+	char *srcdest, *sdir, *url, *tmp = NULL, *cached;
+	struct sockaddr_in sin;
+	socklen_t slen = sizeof sin;
+	int lfd, port, st;
+	pid_t pid;
+	struct rp_fetch_opts fo;
+	struct rp_recipe r;
+	struct rp_conf conf;
+	struct rp_err e;
+	char sha[65], expect_sha[65];
+	char payload[2048];
+	const char *hdr =
+	    "HTTP/1.0 200 OK\r\nContent-Length: 2048\r\n\r\n";
+
+	CHECK(mkdtemp(dir) != NULL);
+	srcdest = rp_xprintf("%s/srcdest", dir);
+	sdir = rp_xprintf("%s/sources", dir);
+	CHECK_INT(rp_mkdir_p(srcdest, 0755, &e), 0);
+	memset(payload, 'A', sizeof payload);
+	rp_sha256_hex(payload, sizeof payload, expect_sha);
+
+	lfd = socket(AF_INET, SOCK_STREAM, 0);
+	CHECK(lfd >= 0);
+	memset(&sin, 0, sizeof sin);
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sin.sin_port = 0;
+	CHECK_INT(bind(lfd, (struct sockaddr *)&sin, sizeof sin), 0);
+	CHECK_INT(listen(lfd, 4), 0);
+	CHECK_INT(getsockname(lfd, (struct sockaddr *)&sin, &slen), 0);
+	port = ntohs(sin.sin_port);
+
+	/* Serve two requests: (1) size-limit check, (2) SKIP fetch check. */
+	pid = fork();
+	CHECK(pid >= 0);
+	if (pid == 0) {
+		int k;
+
+		for (k = 0; k < 2; k++) {
+			int cfd = accept(lfd, NULL, NULL);
+			char req[512];
+			ssize_t rlen;
+
+			if (cfd < 0)
+				_exit(1);
+			rlen = read(cfd, req, sizeof req);
+			(void)rlen;
+			if (write(cfd, hdr, strlen(hdr)) < 0 ||
+			    write(cfd, payload, sizeof payload) < 0) {
+				close(cfd);
+				continue;
+			}
+			close(cfd);
+		}
+		close(lfd);
+		_exit(0);
+	}
+	close(lfd);
+
+	url = rp_xprintf("http://127.0.0.1:%d/big.bin", port);
+
+	/* Size limit exceeded -> RP_E_VERIFY and no temp file left behind. */
+	memset(&fo, 0, sizeof fo);
+	fo.max_bytes = 512;
+	CHECK_INT(rp_fetch_to_temp(url, srcdest, &fo, &tmp, NULL, sha, NULL,
+	    &e), RP_E_VERIFY);
+	CHECK(tmp == NULL);
+	CHECK(strstr(e.msg, "size limit") != NULL);
+	CHECK(!dir_has_entries(srcdest));
+
+	/* SKIP in sha256sums fetches, caches under computed SHA-256, succeeds. */
+	rp_conf_init(&conf);
+	rp_kv_add(&conf.build, "SRCDEST", srcdest);
+	rp_recipe_init(&r);
+	r.dir = rp_xstrdup(dir);
+	rp_sl_add(&r.source, url);
+	rp_sl_add(&r.sha256sums, "SKIP");
+	CHECK_INT(rp_build_prepare_sources(&r, &conf, sdir, 0, &e), 0);
+	cached = rp_xprintf("%s/%s", srcdest, expect_sha);
+	CHECK(access(cached, R_OK) == 0);
+	free(cached);
+
+	waitpid(pid, &st, 0);
+	rp_recipe_free(&r);
+	rp_conf_free(&conf);
+	free(url);
+	free(srcdest);
+	free(sdir);
+	rp_build_rm_tree(dir);
+}
+
 int
 main(void)
 {
 	T_BEGIN("build");
 	test_source_parse();
 	test_sources_and_unpack();
+	test_fetch_loopback_limits();
 	test_phase_and_driver_current();
 	test_podman_eval_and_driver();
 	return t_done();

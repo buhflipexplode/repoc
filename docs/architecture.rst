@@ -94,8 +94,10 @@ Modules
        image digest inspection, ``--cidfile`` cleanup, signal/timeout/OOM
        handling and clean ``env -i`` execution.
    * - ``build.c``
-     - Build driver and in-sandbox worker: sandboxed recipe evaluation, source
-       verification and libarchive extraction, phase execution with logs,
+     - Build driver and in-sandbox worker: sandboxed recipe evaluation, host-side
+       ``http://`` and ``https://`` source fetching into ``SRCDEST`` via
+       ``rp_fetch_to_temp`` (lookup by SHA-256 then file name, streaming
+       SHA-256 verification), libarchive extraction, phase execution with logs,
        driver-side strict verification and ``PKGDEST`` delivery.
    * - ``localdb.c``
      - Atomic local database reader/writer (``desc``, ``files``, ``mtree``,

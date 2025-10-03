@@ -21,6 +21,7 @@
 
 #include "build.h"
 #include "cmdcommon.h"
+#include "fetch.h"
 #include "kv.h"
 #include "lint.h"
 #include "pkg.h"
@@ -345,8 +346,8 @@ rp_source_parse(const char *spec, char **filename, char **url,
 
 static int
 locate_source(const struct rp_recipe *r, const struct rp_conf *conf,
-    size_t idx, const char *filename, const char *url, char **hostpath,
-    struct rp_err *e)
+    size_t idx, const char *filename, const char *url, int skip_checksums,
+    char **hostpath, struct rp_err *e)
 {
 	struct stat st;
 
@@ -376,12 +377,20 @@ locate_source(const struct rp_recipe *r, const struct rp_conf *conf,
 	if (rp_starts(url, "https://") || rp_starts(url, "http://")) {
 		const char *srcdest = conf != NULL ?
 		    rp_conf_build(conf, "SRCDEST") : NULL;
-		char *p;
+		const char *expected = idx < r->sha256sums.n ?
+		    r->sha256sums.v[idx] : NULL;
+		int check_sum = !skip_checksums && expected != NULL &&
+		    strcmp(expected, "SKIP") != 0;
+		struct rp_fetch_opts fo;
+		char *p, *tmp = NULL;
+		char sha[65];
+		int rc;
 
-		if (srcdest == NULL)
+		if (srcdest == NULL || srcdest[0] == '\0')
 			srcdest = "/var/cache/repoc/src";
-		if (idx < r->sha256sums.n) {
-			p = rp_xprintf("%s/%s", srcdest, r->sha256sums.v[idx]);
+		if (expected != NULL && strcmp(expected, "SKIP") != 0 &&
+		    basename_ok(expected)) {
+			p = rp_xprintf("%s/%s", srcdest, expected);
 			if (stat(p, &st) == 0 && S_ISREG(st.st_mode)) {
 				*hostpath = p;
 				return 0;
@@ -394,9 +403,43 @@ locate_source(const struct rp_recipe *r, const struct rp_conf *conf,
 			return 0;
 		}
 		free(p);
-		return rp_err_set(e, RP_E_NETWORK, url,
-		    "cannot fetch remote source (libcurl is not linked in W6; "
-		    "place the file in SRCDEST or use file://)");
+
+		rc = rp_mkdir_p(srcdest, 0755, e);
+		if (rc != 0)
+			return rc;
+		memset(&fo, 0, sizeof fo);
+		fo.max_bytes = RP_PKG_MAXFILE;
+		rc = rp_fetch_to_temp(url, srcdest, &fo, &tmp, NULL, sha,
+		    NULL, e);
+		if (rc < 0)
+			return rc;
+		if (rc != RP_FETCH_OK || tmp == NULL) {
+			if (tmp != NULL) {
+				unlink(tmp);
+				free(tmp);
+			}
+			return rp_err_set(e, RP_E_NETWORK, url,
+			    "unexpected download response");
+		}
+		if (check_sum && strcmp(sha, expected) != 0) {
+			unlink(tmp);
+			free(tmp);
+			return rp_err_set(e, RP_E_VERIFY, filename,
+			    "SHA-256 mismatch: expected %s, got %s",
+			    expected, sha);
+		}
+		p = rp_xprintf("%s/%s", srcdest, sha);
+		if (rename(tmp, p) != 0) {
+			rc = rp_err_sys(e, RP_E_SYSTEM, p,
+			    "cannot move fetched source into SRCDEST");
+			unlink(tmp);
+			free(tmp);
+			free(p);
+			return rc;
+		}
+		free(tmp);
+		*hostpath = p;
+		return 0;
 	}
 	return rp_err_set(e, RP_E_VERIFY, url,
 	    "unsupported source URL scheme");
@@ -417,12 +460,14 @@ rp_build_prepare_sources(const struct rp_recipe *r, const struct rp_conf *conf,
 
 		rc = rp_source_parse(r->source.v[i], &fn, &url, e);
 		if (rc == 0)
-			rc = locate_source(r, conf, i, fn, url, &src, e);
+			rc = locate_source(r, conf, i, fn, url, skip_checksums,
+			    &src, e);
 		if (rc == 0) {
 			dst = rp_xprintf("%s/%s", sources_dir, fn);
 			rc = copy_file(src, dst, 0644, e);
 		}
-		if (rc == 0 && !skip_checksums && i < r->sha256sums.n) {
+		if (rc == 0 && !skip_checksums && i < r->sha256sums.n &&
+		    strcmp(r->sha256sums.v[i], "SKIP") != 0) {
 			rc = rp_sha256_file(dst, got, e);
 			if (rc == 0 &&
 			    strcmp(got, r->sha256sums.v[i]) != 0) {
@@ -460,7 +505,7 @@ rp_build_geninteg(const struct rp_recipe *r, const struct rp_conf *conf,
 
 		rc = rp_source_parse(r->source.v[i], &fn, &url, e);
 		if (rc == 0)
-			rc = locate_source(r, conf, i, fn, url, &src, e);
+			rc = locate_source(r, conf, i, fn, url, 1, &src, e);
 		if (rc == 0)
 			rc = rp_sha256_file(src, sum, e);
 		free(fn);
