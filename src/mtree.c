@@ -312,6 +312,7 @@ apply_kw(const char *kw, const char *val, struct mt_defs *d,
 			}
 			return rc;
 		}
+		free(x->link);
 		x->link = rp_buf_steal(&b);
 	} else {
 		rp_err_set(e, RP_E_VERIFY, obj,

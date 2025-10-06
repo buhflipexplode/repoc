@@ -14,16 +14,36 @@ ok() { n=$((n+1)); echo "ok - $1"; }
 bad() { n=$((n+1)); f=$((f+1)); echo "not ok - $1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/    /'; }
 
 # ---- 1. Sync & search real Arch core.db + extra.db (15,598 entries)
+# First confirm Curve's policy refuses Arch's copyleft core.db as [core].
+R0=$T/root-arch-refused
+mkdir -p "$R0"
+cat > "$T/archrefuse.conf" <<CONF
+[options]
+RootDir = $R0
+SigLevel = Never
+[core]
+Server = file://$W4/dl
+CONF
+"$REPOC" --config "$T/archrefuse.conf" -Sy >"$T/ref.out" 2>"$T/ref.err"
+if [ $? = 6 ] && grep -q "closure of core" "$T/ref.err"; then
+	ok "repoc -Sy refused Arch core.db under Curve [core] closure policy"
+else
+	bad "expected policy refusal of Arch core.db under [core]" "$(cat "$T/ref.err")"
+fi
+
+# Now sync & search all 15,598 real Arch entries as non-core repos.
 R1=$T/root-archdb
-mkdir -p "$R1"
+mkdir -p "$R1" "$T/archdbs"
+ln -s "$W4/dl/core.db" "$T/archdbs/archcore.db"
+ln -s "$W4/dl/extra.db" "$T/archdbs/archextra.db"
 cat > "$T/archdb.conf" <<CONF
 [options]
 RootDir = $R1
 SigLevel = Never
-[core]
-Server = file://$W4/dl
-[extra]
-Server = file://$W4/dl
+[archcore]
+Server = file://$T/archdbs
+[archextra]
+Server = file://$T/archdbs
 CONF
 
 t0=$(date +%s)
@@ -36,7 +56,7 @@ t2=$(date +%s)
 "$REPOC" --config "$T/archdb.conf" -Ss openssl >"$T/ss.out" 2>"$T/ss.err"
 rc=$?
 t3=$(date +%s)
-if [ "$rc" = 0 ] && grep -q "core/openssl " "$T/ss.out"; then
+if [ "$rc" = 0 ] && grep -q "archcore/openssl " "$T/ss.out"; then
 	ok "repoc -Ss searched 15,598 Arch entries in $((t3-t2))s"
 else
 	bad "repoc -Ss openssl failed ($rc)" "$(cat "$T/ss.err")"
@@ -57,6 +77,7 @@ cat > "$T/probe.conf" <<CONF
 RootDir = $R2
 SigLevel = Never
 LocalFileSigLevel = Never
+AllowLicense = *
 CONF
 
 PROBE=$W4/dl/pk/probe-2:1.2.3-4-x86_64.pkg.tar.zst
@@ -115,6 +136,7 @@ cat > "$T/real.conf" <<CONF
 RootDir = $R3
 SigLevel = Never
 LocalFileSigLevel = Never
+AllowLicense = *
 CONF
 ZPKG=$(ls "$W4"/dl/pkgs/zlib-*.pkg.tar.zst 2>/dev/null | head -n 1)
 BPKG=$(ls "$W4"/dl/pkgs/bc-*.pkg.tar.zst 2>/dev/null | head -n 1)

@@ -52,8 +52,8 @@ test_parse(const char *path)
 	CHECK_INT(rp_policy_load(path, &pol, &e), 0);
 	CHECK_INT(pol.permitted.n, 14);
 	CHECK_INT(pol.prohibited.n, 9);
-	CHECK_INT(pol.nexc, 8);
-	CHECK_INT(pol.nnotice, 4);
+	CHECK_INT(pol.nexc, 9);
+	CHECK_INT(pol.nnotice, 5);
 	CHECK_INT(pol.nrepo, 3);
 	CHECK_INT(rp_policy_repo_kind(&pol, "core"), RP_REPO_BINARY);
 	CHECK_INT(rp_policy_repo_kind(&pol, "extra"), RP_REPO_RECIPES);
@@ -65,6 +65,8 @@ test_parse(const char *path)
 	CHECK_STR(pol.notice[2].path, "usr/share/licenses/credere-awk/awk.LICENSE");
 	CHECK_STR(pol.notice[3].path, "usr/share/licenses/libcurl/COPYING");
 	CHECK_STR(pol.notice[3].marker, "Daniel Stenberg");
+	CHECK_STR(pol.notice[4].path, "usr/share/licenses/ca-certificates/MPL-2.0.txt");
+	CHECK_STR(pol.notice[4].marker, "Mozilla Public License");
 
 	CHECK(parse_fails("bogus x\n"));
 	CHECK(parse_fails("permitted\n"));
@@ -162,6 +164,10 @@ test_verdicts(void)
 	    RP_RANK_UNKNOWN);
 	CHECK_INT(rank("credere-awk", RP_SCOPE_SHIPPED, NULL, "LicenseRef-Lucent-awk"),
 	    RP_RANK_EXCEPTED);
+	CHECK_INT(rank("ca-certificates", RP_SCOPE_SHIPPED, NULL, "MPL-2.0"),
+	    RP_RANK_EXCEPTED);
+	CHECK_INT(rank("other", RP_SCOPE_SHIPPED, NULL, "MPL-2.0"),
+	    RP_RANK_COPYLEFT);
 	CHECK_INT(rank(NULL, RP_SCOPE_SHIPPED, NULL, "GPL-2.0-only"),
 	    RP_RANK_COPYLEFT);
 	/* the allow-list */

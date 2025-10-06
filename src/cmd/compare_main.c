@@ -114,15 +114,24 @@ main(int argc, char **argv)
 	if (rc != 0) {
 		rp_cli_error(&e);
 		usage(stderr);
+		rp_sl_free(&o.varying);
+		rp_sl_free(&ops);
 		return rp_cli_status(rc);
 	}
 	if (o.version) {
 		printf("repoc-compare %s\n", REPOC_VERSION);
+		rp_sl_free(&o.varying);
+		rp_sl_free(&ops);
 		return 0;
 	}
 	if (o.help) {
 		usage(stdout);
+		rp_sl_free(&o.varying);
+		rp_sl_free(&ops);
 		return 0;
 	}
-	return cmd_compare(&o, &ops);
+	rc = cmd_compare(&o, &ops);
+	rp_sl_free(&o.varying);
+	rp_sl_free(&ops);
+	return rc;
 }
