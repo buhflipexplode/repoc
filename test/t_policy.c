@@ -50,7 +50,7 @@ test_parse(const char *path)
 	struct rp_err e;
 
 	CHECK_INT(rp_policy_load(path, &pol, &e), 0);
-	CHECK_INT(pol.permitted.n, 14);
+	CHECK_INT(pol.permitted.n, 15);
 	CHECK_INT(pol.prohibited.n, 9);
 	CHECK_INT(pol.nexc, 9);
 	CHECK_INT(pol.nnotice, 5);
