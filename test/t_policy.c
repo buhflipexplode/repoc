@@ -50,7 +50,7 @@ test_parse(const char *path)
 	struct rp_err e;
 
 	CHECK_INT(rp_policy_load(path, &pol, &e), 0);
-	CHECK_INT(pol.permitted.n, 15);
+	CHECK_INT(pol.permitted.n, 16);
 	CHECK_INT(pol.prohibited.n, 9);
 	CHECK_INT(pol.nexc, 9);
 	CHECK_INT(pol.nnotice, 5);
@@ -109,6 +109,7 @@ test_verdicts(void)
 
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "MIT"), RP_RANK_PERMITTED);
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "mit"), RP_RANK_PERMITTED);
+	CHECK_INT(rank("ncurses", RP_SCOPE_SHIPPED, NULL, "X11"), RP_RANK_PERMITTED);
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "MIT AND ISC"), 0);
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "MIT\nBSD-3-Clause"), 0);
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "GPL-3.0-or-later"),
