@@ -50,7 +50,7 @@ test_parse(const char *path)
 	struct rp_err e;
 
 	CHECK_INT(rp_policy_load(path, &pol, &e), 0);
-	CHECK_INT(pol.permitted.n, 16);
+	CHECK_INT(pol.permitted.n, 34);
 	CHECK_INT(pol.prohibited.n, 9);
 	CHECK_INT(pol.nexc, 9);
 	CHECK_INT(pol.nnotice, 5);
@@ -133,6 +133,43 @@ test_verdicts(void)
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "LicenseRef-Public-Domain"),
 	    RP_RANK_PERMITTED);
 	CHECK_INT(rank("libcurl", RP_SCOPE_SHIPPED, NULL, "curl"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("freetype", RP_SCOPE_SHIPPED, NULL, "FTL"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("libpng", RP_SCOPE_SHIPPED, NULL, "Libpng"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("fonts", RP_SCOPE_SHIPPED, NULL, "OFL-1.1"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("fonts", RP_SCOPE_SHIPPED, NULL, "OFL-1.1-RFN"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("fonts", RP_SCOPE_SHIPPED, NULL, "OFL-1.1-no-RFN"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("dejavu-fonts", RP_SCOPE_SHIPPED, NULL, "Bitstream-Vera"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("fontconfig", RP_SCOPE_SHIPPED, NULL, "HPND-sell-variant"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "HPND"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "MIT-modern-variant"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "MIT-open-group"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("mesa", RP_SCOPE_SHIPPED, NULL, "SGI-B-2.0"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("mesa", RP_SCOPE_SHIPPED, NULL, "Khronos"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("icu", RP_SCOPE_SHIPPED, NULL, "ICU"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("openssh", RP_SCOPE_SHIPPED, NULL,
+	    "SSH-OpenSSH AND BSD-2-Clause AND BSD-3-Clause AND MIT"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("openssh", RP_SCOPE_SHIPPED, NULL, "SSH-short"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("sqlite", RP_SCOPE_SHIPPED, NULL, "blessing"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "BSD-2-Clause-Views"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "BSD-4-Clause-UC"),
 	    RP_RANK_PERMITTED);
 	/* the exception makes the atom a different atom */
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "Apache-2.0 WITH LLVM-exception"),
