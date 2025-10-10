@@ -317,12 +317,61 @@ walk(struct cl *c, size_t i, int ctx)
 	free(c->path.v[c->path.n]);
 }
 
+static void
+mark_incoming(struct cl *c, unsigned char *in_run, unsigned char *in_build)
+{
+	size_t i, k, pass, q;
+
+	for (i = 0; i < c->n; i++) {
+		const struct rp_pmeta *m = &c->pk[i];
+
+		if (m->repo == NULL || strcmp(m->repo, c->core) != 0)
+			continue;
+		for (pass = 0; pass < 4; pass++) {
+			const struct rp_sl *l = pass == 0 ? &m->depends :
+			    pass == 1 ? &m->makedepends :
+			    pass == 2 ? &m->checkdepends : &m->optdepends;
+			int is_build = (pass == 1 || pass == 2);
+
+			for (k = 0; k < l->n; k++) {
+				char *spec = rp_xstrdup(l->v[k]);
+				struct rp_rel r;
+				struct rp_err pe;
+				size_t *cand, nc;
+
+				if (pass == 3) {
+					char *colon = strchr(spec, ':');
+
+					if (colon != NULL)
+						*colon = '\0';
+				}
+				if (rp_rel_parse(spec, &r, &pe) != 0) {
+					free(spec);
+					continue;
+				}
+				cand = rp_xmalloc((c->npv + 1) * sizeof *cand);
+				nc = candidates(c, &r, cand, c->npv);
+				for (q = 0; q < nc; q++) {
+					if (is_build)
+						in_build[cand[q]] = 1;
+					else
+						in_run[cand[q]] = 1;
+				}
+				free(cand);
+				rp_rel_free(&r);
+				free(spec);
+			}
+		}
+	}
+}
+
 int
 rp_closure_check(const struct rp_pmeta *pkgs, size_t n,
     const struct rp_policy *pol, const char *core, const struct rp_sl *start,
     struct rp_sl *report, struct rp_err *e)
 {
 	struct cl c;
+	unsigned char *in_run, *in_build;
 	size_t i;
 
 	c.pk = pkgs;
@@ -334,9 +383,12 @@ rp_closure_check(const struct rp_pmeta *pkgs, size_t n,
 	rp_sl_init(&c.path);
 	c.seen = rp_xcalloc(n * 2 + 1, 1);
 	c.vc = rp_xcalloc(n * 2 + 1, 1);
+	in_run = rp_xcalloc(n + 1, 1);
+	in_build = rp_xcalloc(n + 1, 1);
 	index_build(&c);
+	mark_incoming(&c, in_run, in_build);
 	for (i = 0; i < n; i++) {
-		int in_start;
+		int in_start, build_only;
 		struct rp_verdict v;
 
 		/* the closure rule is about core: extra and rev are not walked */
@@ -359,11 +411,17 @@ rp_closure_check(const struct rp_pmeta *pkgs, size_t n,
 			free(c.path.v[c.path.n]);
 		}
 		rp_verdict_free(&v);
-		/* a build tool (exceptions of build-time scope only) is walked in
-		 * the build-time context: its own dependencies are build-time too */
-		walk(&c, i, license_ok(&c, i, 1, NULL) ? 1 : 2);
+		/* a build tool (build-time license exception, or a permissive
+		 * tool reached only through makedepends/checkdepends) is walked
+		 * in the build-time context: its own dependencies are build-time
+		 * too, while any shipped runtime edge to it still walks in ctx=1 */
+		build_only = !license_ok(&c, i, 1, NULL) ||
+		    (in_build[i] && !in_run[i]);
+		walk(&c, i, build_only ? 2 : 1);
 	}
 	index_free(&c);
+	free(in_run);
+	free(in_build);
 	free(c.seen);
 	free(c.vc);
 	rp_sl_free(&c.path);

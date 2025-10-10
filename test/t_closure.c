@@ -277,6 +277,23 @@ test_scope(void)
 		rp_sl_free(&rep);
 		rp_sl_free(&st);
 	}
+	/* permissive build tool (meson) reached only via makedepends -> python OK */
+	reset();
+	pkg("core", "plugd", "ISC", "", "meson ninja", "", "");
+	pkg("core", "meson", "Apache-2.0", "python ninja", "", "", "");
+	pkg("core", "samurai", "ISC", "", "", "ninja", "");
+	pkg("core", "python", "PSF-2.0", "", "", "", "");
+	CHECK_INT(check(NULL, &rep), 0);
+	rp_sl_free(&rep);
+	/* permissive build tool reached via shipped runtime depends -> python FAIL */
+	reset();
+	pkg("core", "plugd", "ISC", "", "meson", "", "");
+	pkg("core", "app", "MIT", "meson", "", "", "");
+	pkg("core", "meson", "Apache-2.0", "python", "", "", "");
+	pkg("core", "python", "PSF-2.0", "", "", "", "");
+	CHECK_INT(check(NULL, &rep), 1);
+	CHECK(mentions(&rep, "python is unknown in a shipped context"));
+	rp_sl_free(&rep);
 	/* a kernel with its exception is fine */
 	reset();
 	pkg("core", "linux", "GPL-2.0-only", "", "", "", "");
