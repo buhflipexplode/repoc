@@ -50,7 +50,7 @@ test_parse(const char *path)
 	struct rp_err e;
 
 	CHECK_INT(rp_policy_load(path, &pol, &e), 0);
-	CHECK_INT(pol.permitted.n, 34);
+	CHECK_INT(pol.permitted.n, 35);
 	CHECK_INT(pol.prohibited.n, 9);
 	CHECK_INT(pol.nexc, 9);
 	CHECK_INT(pol.nnotice, 5);
@@ -170,6 +170,10 @@ test_verdicts(void)
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "BSD-2-Clause-Views"),
 	    RP_RANK_PERMITTED);
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "BSD-4-Clause-UC"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("zip", RP_SCOPE_SHIPPED, NULL, "Info-ZIP"),
+	    RP_RANK_PERMITTED);
+	CHECK_INT(rank("unzip", RP_SCOPE_SHIPPED, NULL, "Info-ZIP"),
 	    RP_RANK_PERMITTED);
 	/* the exception makes the atom a different atom */
 	CHECK_INT(rank("a", RP_SCOPE_SHIPPED, NULL, "Apache-2.0 WITH LLVM-exception"),
