@@ -37,6 +37,18 @@ struct rp_driver_opts {
 	int quiet;
 };
 
+struct rp_build_timing {
+	pid_t state_pid;
+	const char *pkgbase;
+	const char *version;
+	const char *arch;
+	int64_t start_epoch;
+	double prepare_sec;
+	double build_sec;
+	double check_sec;
+	double package_sec;
+};
+
 struct rp_worker_opts {
 	const char *recipe_dir;
 	const char *sources_dir;
@@ -47,6 +59,7 @@ struct rp_worker_opts {
 	const char *dbpath;       /* optional */
 	const char *repo;         /* optional */
 	const char *image_digest; /* optional */
+	struct rp_build_timing *timing; /* optional live/phase timing collector */
 	int64_t sde;
 	unsigned walk_flags;
 	int noextract;

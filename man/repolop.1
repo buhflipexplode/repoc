@@ -1,0 +1,121 @@
+.\" SPDX-License-Identifier: 0BSD
+.\" Copyright (C) 2026 by buhflipexplode <buhflipexplode@proton.me>
+.Dd December 16, 2026
+.Dt REPOLOP 1
+.Os
+.Sh NAME
+.Nm repolop
+.Nd inspect repoc-build recipe compile times and active builds
+.Sh SYNOPSIS
+.Nm
+.Op Fl ltciv
+.Op Fl s Ar pattern
+.Op Fl f Ar logfile
+.Op Fl b Ar dbpath
+.Op Ar pkg ...
+.Sh DESCRIPTION
+The
+.Nm
+utility displays historical compile durations, per-phase timing breakdowns,
+statistics, and live progress with estimated time remaining for recipes
+built by
+.Xr repoc-build 8
+and
+.Xr repoc-extra 8 .
+.Pp
+By default,
+.Nm
+merges and deduplicates records from
+.Pa /var/log/repoc-build.log
+and
+.Pa ${XDG_STATE_HOME:-$HOME/.local/state}/repoc-build.log .
+.Pp
+The options are as follows:
+.Bl -tag -width Ds
+.It Fl b Ar dir , Fl -dbpath Ar dir
+Read installed package versions from
+.Ar dir
+instead of
+.Pa /var/lib/repoc .
+.It Fl c , Fl -current
+Display currently running
+.Xr repoc-build 8
+jobs from
+.Pa /tmp/repoc-build-current/*.state ,
+including active phase, elapsed time, and ETA computed from prior
+successful builds.
+.It Fl f Ar logfile , Fl -file Ar logfile
+Read build timing records from
+.Ar logfile
+instead of the default log locations.
+May be specified multiple times.
+.It Fl h , Fl -help
+Display a usage summary and exit.
+.It Fl i , Fl -info
+Show build counts, min/avg/max/last compile time, last build timestamp,
+and currently installed version for each matching package.
+.It Fl l , Fl -list
+List build history chronologically with timestamps, package versions,
+architectures, status, and human-readable durations.
+.It Fl s Ar pattern , Fl -search Ar pattern
+Filter packages by case-insensitive substring match against
+.Ar pattern .
+.It Fl t , Fl -time
+Show per-build compile durations and average successful build time for
+the specified packages.
+.It Fl v , Fl -verbose
+Include per-phase
+.Fn prepare ,
+.Fn build ,
+.Fn check ,
+and
+.Fn package
+timing breakdowns.
+.It Fl V , Fl -version
+Display version information and exit.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev REPOC_BUILD_LOG
+Override the default build timing log file path.
+.It Ev REPOC_BUILD_CURRENT_DIR
+Override the directory holding active build state files.
+.It Ev XDG_STATE_HOME
+Base directory for the per-user fallback log
+.Pa repoc-build.log .
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /var/log/repoc-build.log
+System-wide compile-time log written by privileged
+.Xr repoc-build 8
+runs and synced by
+.Xr repoc-extra 8 .
+.It Pa ~/.local/state/repoc-build.log
+Per-user compile-time log written by unprivileged
+.Xr repoc-build 8
+runs.
+.It Pa /tmp/repoc-build-current/*.state
+Live in-progress build status files cleaned on exit.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+List chronological recipe build history:
+.Pp
+.Dl $ repolop -l
+.Pp
+Inspect compile times and phase breakdowns for
+.Cm firefox-bin :
+.Pp
+.Dl $ repolop -t -v firefox-bin
+.Pp
+Monitor a currently compiling recipe and its ETA:
+.Pp
+.Dl $ repolop -c
+.Sh SEE ALSO
+.Xr repoc 8 ,
+.Xr repoc-build 8 ,
+.Xr repoc-extra 8
+.Sh AUTHORS
+.An buhflipexplode Aq Mt buhflipexplode@proton.me

@@ -24,6 +24,7 @@
 #include "fetch.h"
 #include "kv.h"
 #include "lint.h"
+#include "lop.h"
 #include "pkg.h"
 
 static const char rp_phase_text[] =
@@ -1092,6 +1093,61 @@ write_result_file(const char *outdir, const struct rp_sl *outfiles,
 	return rc;
 }
 
+static void
+worker_set_phase(const struct rp_worker_opts *wo, const char *phase)
+{
+	if (wo->timing != NULL && wo->timing->state_pid > 0)
+		rp_lop_state_write(wo->timing->state_pid, wo->timing->pkgbase,
+		    wo->timing->version, wo->timing->arch,
+		    wo->timing->start_epoch, phase, (int64_t)time(NULL));
+}
+
+static void
+write_timing_file(const char *outdir, double t_prep, double t_bld,
+    double t_chk, double t_pkg)
+{
+	char *path, *buf;
+	struct rp_err ignored;
+
+	if (outdir == NULL)
+		return;
+	path = rp_xprintf("%s/.timing", outdir);
+	buf = rp_xprintf("prepare = %.2f\nbuild = %.2f\ncheck = %.2f\npackage = %.2f\n",
+	    t_prep, t_bld, t_chk, t_pkg);
+	rp_write_atomic(path, buf, strlen(buf), 0644, &ignored);
+	free(buf);
+	free(path);
+}
+
+static void
+read_timing_file(const char *outdir, struct rp_build_timing *t)
+{
+	char *path = rp_xprintf("%s/.timing", outdir);
+	char *data = NULL;
+	size_t len = 0;
+	struct rp_err ignored;
+	struct rp_kv kv;
+
+	if (rp_read_file(path, 4096, &data, &len, &ignored) == 0) {
+		if (rp_kv_parse(data, len, path, &kv, &ignored) == 0) {
+			const char *v;
+
+			if ((v = rp_kv_get(&kv, "prepare")) != NULL)
+				t->prepare_sec = strtod(v, NULL);
+			if ((v = rp_kv_get(&kv, "build")) != NULL)
+				t->build_sec = strtod(v, NULL);
+			if ((v = rp_kv_get(&kv, "check")) != NULL)
+				t->check_sec = strtod(v, NULL);
+			if ((v = rp_kv_get(&kv, "package")) != NULL)
+				t->package_sec = strtod(v, NULL);
+			rp_kv_free(&kv);
+		}
+		free(data);
+	}
+	unlink(path);
+	free(path);
+}
+
 int
 rp_build_worker(const struct rp_conf *conf, const struct rp_policy *pol,
     int pol_loaded, const struct rp_recipe *r, const struct rp_worker_opts *wo,
@@ -1103,6 +1159,7 @@ rp_build_worker(const struct rp_conf *conf, const struct rp_policy *pol,
 	const char *pk;
 	size_t i;
 	int rc = 0;
+	double t_prep = 0.0, t_bld = 0.0, t_chk = 0.0, t_pkg = 0.0, t0;
 
 	if (rp_mkdir_p(wo->srcdir, 0755, e) != 0 ||
 	    rp_mkdir_p(wo->pkgroot, 0755, e) != 0 ||
@@ -1111,9 +1168,10 @@ rp_build_worker(const struct rp_conf *conf, const struct rp_policy *pol,
 		return RP_E_SYSTEM;
 
 	if (!wo->noextract && !wo->repackage && r->source.n > 0) {
+		worker_set_phase(wo, "unpack");
 		rc = rp_build_unpack_sources(r, wo->sources_dir, wo->srcdir, e);
 		if (rc != 0)
-			return rc;
+			goto wout;
 	}
 
 	rp_sandbox_env_from_conf(&env, conf, 1, wo->sde);
@@ -1125,37 +1183,48 @@ rp_build_worker(const struct rp_conf *conf, const struct rp_policy *pol,
 	    r->has_prepare) {
 		char *log = rp_xprintf("%s/prepare.log", wo->outdir);
 
+		worker_set_phase(wo, "prepare");
+		t0 = rp_lop_mono_now();
 		rc = rp_build_run_phase(wo->recipe_dir, wo->srcdir,
 		    wo->pkgroot, wo->homedir, "prepare", log, &env,
 		    wo->quiet, e);
+		t_prep = rp_lop_mono_now() - t0;
 		free(log);
 		if (rc != 0)
-			return rc;
+			goto wout;
 	}
 	if (wo->nobuild)
-		return 0;
+		goto wout;
 
 	if (!wo->repackage && r->has_build) {
 		char *log = rp_xprintf("%s/build.log", wo->outdir);
 
+		worker_set_phase(wo, "build");
+		t0 = rp_lop_mono_now();
 		rc = rp_build_run_phase(wo->recipe_dir, wo->srcdir,
 		    wo->pkgroot, wo->homedir, "build", log, &env,
 		    wo->quiet, e);
+		t_bld = rp_lop_mono_now() - t0;
 		free(log);
 		if (rc != 0)
-			return rc;
+			goto wout;
 	}
 	if (!wo->repackage && !wo->nocheck && r->has_check) {
 		char *log = rp_xprintf("%s/check.log", wo->outdir);
 
+		worker_set_phase(wo, "check");
+		t0 = rp_lop_mono_now();
 		rc = rp_build_run_phase(wo->recipe_dir, wo->srcdir,
 		    wo->pkgroot, wo->homedir, "check", log, &env,
 		    wo->quiet, e);
+		t_chk = rp_lop_mono_now() - t0;
 		free(log);
 		if (rc != 0)
-			return rc;
+			goto wout;
 	}
 
+	worker_set_phase(wo, "package");
+	t0 = rp_lop_mono_now();
 	for (i = 0; i < r->npkgs; i++) {
 		const struct rp_rpkg *pk_r = &r->pkgs[i];
 		const char *fn = (r->split || pk_r->has_func) ?
@@ -1170,13 +1239,17 @@ rp_build_worker(const struct rp_conf *conf, const struct rp_policy *pol,
 			    pdir, wo->homedir, fn, log, &env, wo->quiet, e);
 		free(pdir);
 		free(log);
-		if (rc != 0)
-			return rc;
+		if (rc != 0) {
+			t_pkg = rp_lop_mono_now() - t0;
+			goto wout;
+		}
 	}
+	t_pkg = rp_lop_mono_now() - t0;
 
 	if (wo->noarchive)
-		return 0;
+		goto wout;
 
+	worker_set_phase(wo, "archive");
 	memset(&bp, 0, sizeof bp);
 	bp.sde = wo->sde;
 	pk = rp_conf_build(conf, "PACKAGER");
@@ -1192,7 +1265,7 @@ rp_build_worker(const struct rp_conf *conf, const struct rp_policy *pol,
 		rc = rp_cmd_installed(wo->dbpath, &installed, e);
 		if (rc != 0) {
 			rp_sl_free(&installed);
-			return rc;
+			goto wout;
 		}
 		bp.installed = &installed;
 		bp.dbpath = wo->dbpath;
@@ -1208,6 +1281,14 @@ rp_build_worker(const struct rp_conf *conf, const struct rp_policy *pol,
 	rp_sl_free(&installed);
 	if (rc == 0)
 		rc = write_result_file(wo->outdir, outfiles, e);
+wout:
+	if (wo->timing != NULL) {
+		wo->timing->prepare_sec = t_prep;
+		wo->timing->build_sec = t_bld;
+		wo->timing->check_sec = t_chk;
+		wo->timing->package_sec = t_pkg;
+	}
+	write_timing_file(wo->outdir, t_prep, t_bld, t_chk, t_pkg);
 	return rc;
 }
 
@@ -1526,14 +1607,18 @@ rp_build_driver(const struct rp_conf *conf, const struct rp_policy *pol,
     int pol_loaded, const struct rp_driver_opts *o, struct rp_sl *outfiles,
     struct rp_sl *warnings, struct rp_err *e)
 {
-	int use_podman = 0, rc = 0;
+	int use_podman = 0, rc = 0, tracking = 0;
 	char real_dir[PATH_MAX], real_work[PATH_MAX];
 	char *repo = NULL, *work = NULL;
 	char *w_recipe = NULL, *w_sources = NULL, *w_src = NULL;
 	char *w_out = NULL, *w_cid = NULL, *w_pkg = NULL, *w_home = NULL;
 	struct rp_recipe r;
-	const char *carch, *pkgdest, *builddir;
+	struct rp_build_timing timing;
+	const char *carch, *pkgdest, *builddir, *pkgarch = NULL;
+	double mono_start = 0.0;
 	size_t i;
+
+	memset(&timing, 0, sizeof timing);
 
 	rp_recipe_init(&r);
 	if (conf->sandbox == NULL)
@@ -1679,6 +1764,20 @@ rp_build_driver(const struct rp_conf *conf, const struct rp_policy *pol,
 	if (o->verifysource)
 		goto out;
 
+	pkgarch = rp_recipe_pkgarch(&r, carch);
+	if (!o->nobuild) {
+		tracking = 1;
+		mono_start = rp_lop_mono_now();
+		timing.state_pid = getpid();
+		timing.pkgbase = r.pkgbase;
+		timing.version = r.fullver;
+		timing.arch = pkgarch;
+		timing.start_epoch = (int64_t)time(NULL);
+		rp_lop_state_write(timing.state_pid, timing.pkgbase,
+		    timing.version, timing.arch, timing.start_epoch,
+		    use_podman ? "build" : "unpack", timing.start_epoch);
+	}
+
 	/* Step 6: run the worker inside the sandbox (podman or current). */
 	if (use_podman) {
 		struct rp_podman_cfg pcfg;
@@ -1722,6 +1821,7 @@ rp_build_driver(const struct rp_conf *conf, const struct rp_policy *pol,
 		rc = rp_podman_run(&pcfg, &m, &env, &cmd, rflags, NULL, NULL,
 		    e);
 		rp_sl_free(&cmd);
+		read_timing_file(w_out, &timing);
 		remove_worker_files(w_out);
 		if (rc != 0)
 			goto out;
@@ -1740,6 +1840,7 @@ rp_build_driver(const struct rp_conf *conf, const struct rp_policy *pol,
 		wo.homedir = w_home;
 		wo.dbpath = o->dbpath;
 		wo.repo = repo;
+		wo.timing = tracking ? &timing : NULL;
 		wo.sde = o->sde;
 		wo.walk_flags = o->fs_owner ? RP_WALK_FS_OWNER : 0;
 		wo.noextract = o->noextract;
@@ -1766,6 +1867,24 @@ rp_build_driver(const struct rp_conf *conf, const struct rp_policy *pol,
 		    w_out, pkgdest, outfiles, warnings, e);
 
 out:
+	if (tracking) {
+		struct rp_lop_rec rec;
+
+		rp_lop_state_remove(timing.state_pid);
+		memset(&rec, 0, sizeof rec);
+		rec.start_epoch = timing.start_epoch;
+		rec.end_epoch = (int64_t)time(NULL);
+		rec.pkgbase = r.pkgbase;
+		rec.version = r.fullver;
+		rec.arch = (char *)(pkgarch != NULL ? pkgarch : "x86_64");
+		rec.status = (char *)(rc == 0 ? "ok" : "failed");
+		rec.total_sec = rp_lop_mono_now() - mono_start;
+		rec.prepare_sec = timing.prepare_sec;
+		rec.build_sec = timing.build_sec;
+		rec.check_sec = timing.check_sec;
+		rec.package_sec = timing.package_sec;
+		rp_lop_append(&rec);
+	}
 	if (o->clean && work != NULL)
 		rp_build_rm_tree(work);
 	free(w_home);

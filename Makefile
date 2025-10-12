@@ -22,13 +22,14 @@ LIBS = -larchive -lcrypto -lzstd -lz -lcurl
 
 PREFIX = /usr/local
 BINDIR = $(PREFIX)/bin
+MANDIR = $(PREFIX)/share/man
 DESTDIR =
 
 HDRS = src/posix.h src/util.h src/version.h src/vercmp.h \
 	src/kv.h src/mtree.h src/spdx.h src/policy.h src/conf.h src/meta.h \
 	src/elf.h src/sig.h src/pkg.h src/recipe.h src/closure.h src/compare.h \
 	src/cli.h src/lint.h src/dbread.h src/db.h src/cmdcommon.h \
-	src/finalize.h src/sandbox_podman.h src/build.h \
+	src/finalize.h src/sandbox_podman.h src/build.h src/lop.h \
 	src/localdb.h src/fetch.h src/sync.h src/resolve.h src/scriptlet.h \
 	src/trans.h src/query.h \
 	src/sh_harness.inc src/sh_phase.inc
@@ -37,24 +38,24 @@ LIBOBJ = src/util.o src/vercmp.o src/kv.o src/mtree.o src/spdx.o \
 	src/policy.o src/conf.o src/meta.o src/elf.o src/sig.o src/pkg.o \
 	src/recipe.o src/closure.o src/compare.o src/cli.o src/finalize.o \
 	src/lint.o src/dbread.o src/db.o src/cmdcommon.o \
-	src/sandbox_podman.o src/build.o \
+	src/sandbox_podman.o src/build.o src/lop.o \
 	src/localdb.o src/fetch.o src/sync.o src/resolve.o src/scriptlet.o \
 	src/trans.o src/query.o
 
 TESTS = t_util t_vercmp t_kv t_mtree t_spdx t_policy t_conf t_pkg \
 	t_recipe t_closure t_cli t_compare t_sandbox t_build t_elf t_sig \
-	t_db t_fuzz t_localdb t_resolve t_trans
+	t_db t_fuzz t_localdb t_resolve t_trans t_lop
 
 .SUFFIXES: .c .o
 
-all: repoc repoc-build repoc-lint repoc-compare repoc-add repoc-remove repoc-key
+all: repoc repoc-build repoc-lint repoc-compare repoc-add repoc-remove repoc-key repolop
 
 .c.o:
 	$(CC) $(STD) $(WARN) $(CFLAGS) $(CPPFLAGS) -Isrc -c -o $@ $<
 
 $(LIBOBJ) src/cmd/repoc_main.o src/cmd/build_main.o src/cmd/lint_main.o \
 	src/cmd/compare_main.o src/cmd/add_main.o src/cmd/remove_main.o \
-	src/cmd/key_main.o: $(HDRS)
+	src/cmd/key_main.o src/cmd/lop_main.o: $(HDRS)
 
 src/sh_harness.inc: src/sh/harness.sh src/sh/tocstr.sed
 	sed -f src/sh/tocstr.sed src/sh/harness.sh > $@
@@ -87,6 +88,9 @@ repoc-remove: src/cmd/remove_main.o librepoc.a
 repoc-key: src/cmd/key_main.o librepoc.a
 	$(CC) $(LDFLAGS) $(CFLAGS) -o $@ src/cmd/key_main.o librepoc.a $(LIBS)
 
+repolop: src/cmd/lop_main.o librepoc.a
+	$(CC) $(LDFLAGS) $(CFLAGS) -o $@ src/cmd/lop_main.o librepoc.a $(LIBS)
+
 tests: librepoc.a
 	for t in $(TESTS); do \
 		$(CC) $(STD) $(WARN) $(CFLAGS) $(CPPFLAGS) -Isrc -Itest \
@@ -98,13 +102,15 @@ check: all tests
 	REPOC_BUILD=`pwd` sh test/run.sh
 
 install: all
-	mkdir -p $(DESTDIR)$(BINDIR)
-	cp repoc repoc-build repoc-lint repoc-compare repoc-add repoc-remove repoc-key $(DESTDIR)$(BINDIR)/
+	mkdir -p $(DESTDIR)$(BINDIR) $(DESTDIR)$(MANDIR)/man1
+	cp repoc repoc-build repoc-lint repoc-compare repoc-add repoc-remove repoc-key repolop $(DESTDIR)$(BINDIR)/
 	chmod 755 $(DESTDIR)$(BINDIR)/repoc $(DESTDIR)$(BINDIR)/repoc-build \
 		$(DESTDIR)$(BINDIR)/repoc-lint $(DESTDIR)$(BINDIR)/repoc-compare \
 		$(DESTDIR)$(BINDIR)/repoc-add $(DESTDIR)$(BINDIR)/repoc-remove \
-		$(DESTDIR)$(BINDIR)/repoc-key
+		$(DESTDIR)$(BINDIR)/repoc-key $(DESTDIR)$(BINDIR)/repolop
+	cp man/repolop.1 $(DESTDIR)$(MANDIR)/man1/repolop.1
+	chmod 644 $(DESTDIR)$(MANDIR)/man1/repolop.1
 
 clean:
-	rm -f repoc repoc-build repoc-lint repoc-compare repoc-add repoc-remove repoc-key librepoc.a src/*.o src/cmd/*.o src/sh_harness.inc src/sh_phase.inc
+	rm -f repoc repoc-build repoc-lint repoc-compare repoc-add repoc-remove repoc-key repolop librepoc.a src/*.o src/cmd/*.o src/sh_harness.inc src/sh_phase.inc
 	for t in $(TESTS); do rm -f test/$$t; done
