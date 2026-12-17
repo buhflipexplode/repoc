@@ -17,6 +17,7 @@
 #include "localdb.h"
 #include "pkg.h"
 #include "resolve.h"
+#include "trans.h"
 #include "util.h"
 
 struct rp_qfilter {
@@ -37,6 +38,12 @@ void rp_query_print_license_table(FILE *out, const struct rp_plan *plan,
     int machine);
 void rp_query_print_format(FILE *out, const struct rp_plan *plan,
     const char *fmt);
+
+/* Transaction per-package progress & completion summary indicators. */
+void rp_query_print_trans_step(FILE *out, int color, size_t idx, size_t total,
+    int action, const char *name, const char *old_ver, const char *ver);
+void rp_query_print_trans_summary(FILE *out, int color,
+    const struct rp_trans_summary *sum);
 
 /* -Q operations */
 void rp_query_local_info(FILE *out, const struct rp_localdb *ldb,

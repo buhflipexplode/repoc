@@ -6,7 +6,15 @@
 #ifndef RP_CLI_H
 #define RP_CLI_H
 
+#include <stdio.h>
+
 #include "util.h"
+
+/* Curve Linux coral #EA8383 (234, 131, 131) and status ANSI SGR sequences. */
+#define RP_CLR_CORAL "\033[1;38;2;234;131;131m"
+#define RP_CLR_GREEN "\033[1;32m"
+#define RP_CLR_BOLD  "\033[1m"
+#define RP_CLR_RESET "\033[0m"
 
 struct rp_opt {
 	const char *lname;    /* long name without dashes, or NULL */
@@ -39,5 +47,12 @@ void rp_cli_errorf(const char *fmt, ...);
 void rp_cli_warn(const char *fmt, ...);
 /* Exit status of a negative code (the negated code), or 0. */
 int rp_cli_status(int code);
+/*
+ * Returns 1 when ANSI color should be used on `out`, 0 for plain ASCII.
+ * `color_opt` may be NULL/"auto", "always", or "never".  In auto mode, color
+ * is enabled only when `out` is an interactive TTY, NO_COLOR is unset (or
+ * empty), and TERM is set and neither "dumb" nor "linux".
+ */
+int rp_cli_use_color(FILE *out, const char *color_opt);
 
 #endif

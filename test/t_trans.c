@@ -11,8 +11,10 @@
 #include <unistd.h>
 
 #include "build.h"
+#include "cli.h"
 #include "localdb.h"
 #include "pkg.h"
+#include "query.h"
 #include "resolve.h"
 #include "trans.h"
 #include "test.h"
@@ -443,6 +445,373 @@ test_interruption(const char *tmp)
 	free(root);
 }
 
+struct prog_capture {
+	FILE *plain;
+	FILE *colored;
+	size_t calls;
+};
+
+static void
+capture_progress(size_t idx, size_t total, int action, const char *name,
+    const char *old_ver, const char *ver, void *ctx)
+{
+	struct prog_capture *pc = ctx;
+
+	pc->calls++;
+	rp_query_print_trans_step(pc->plain, 0, idx, total, action, name,
+	    old_ver, ver);
+	rp_query_print_trans_step(pc->colored, 1, idx, total, action, name,
+	    old_ver, ver);
+}
+
+static char *
+slurp_tmpfile(FILE *f)
+{
+	long sz;
+	char *buf;
+
+	fflush(f);
+	sz = ftell(f);
+	CHECK(sz >= 0);
+	rewind(f);
+	buf = rp_xmalloc((size_t)sz + 1);
+	if (sz > 0)
+		CHECK_INT((long)fread(buf, 1, (size_t)sz, f), sz);
+	buf[sz] = '\0';
+	return buf;
+}
+
+static void
+test_indicators(const char *tmp)
+{
+	char *root = rp_xprintf("%s/root-ind", tmp);
+	char *dbp = rp_xprintf("%s/var/lib/repoc", root);
+	char *cache = rp_xprintf("%s/var/cache/repoc/pkg", root);
+	char *logf = rp_xprintf("%s/var/log/repoc.log", root);
+	char *pa1, *pa2, *pb1, *pc1;
+	struct rp_conf conf;
+	struct rp_localdb ldb;
+	struct rp_truststore ts;
+	struct rp_err e;
+
+	rp_conf_init(&conf);
+	free(conf.localfilesiglevel);
+	conf.localfilesiglevel = rp_xstrdup("Never");
+	rp_localdb_init(&ldb, dbp);
+	rp_trust_init(&ts);
+
+	pa1 = build_test_pkg(tmp, "alpha", "1.0-1", NULL, "a1\n", NULL);
+	pa2 = build_test_pkg(tmp, "alpha", "2.0-1", NULL, "a2\n", NULL);
+	pb1 = build_test_pkg(tmp, "beta", "1.0-1", NULL, "b1\n", NULL);
+	pc1 = build_test_pkg(tmp, "gamma", "1.0-1", NULL, "c1\n", NULL);
+
+	/* 1. Empty summary prints zero bytes. */
+	{
+		struct rp_trans_summary empty;
+		FILE *f = tmpfile();
+		char *s;
+
+		rp_trans_summary_init(&empty);
+		rp_query_print_trans_summary(f, 0, &empty);
+		rp_query_print_trans_summary(f, 1, &empty);
+		s = slurp_tmpfile(f);
+		CHECK_STR(s, "");
+		free(s);
+		fclose(f);
+		rp_trans_summary_free(&empty);
+	}
+
+	/* 2. Single package install: plain ASCII vs colored TTY output. */
+	{
+		struct rp_pkgfile pf;
+		struct rp_resolve_opts ro;
+		struct rp_plan plan;
+		struct rp_trans_opts to;
+		struct rp_trans_summary sum;
+		struct prog_capture pc;
+		char *plain_txt, *color_txt;
+
+		pc.plain = tmpfile();
+		pc.colored = tmpfile();
+		pc.calls = 0;
+		CHECK_INT(rp_pkg_read(pa1, 0, NULL, NULL, &pf, &e), 0);
+		rp_resolve_opts_init(&ro);
+		CHECK_INT(rp_resolve_upgrade(&conf, NULL, 0, &ldb, NULL, 0,
+		    &pf, (const char *const *)&pa1, 1, &ro, &plan, &e), 0);
+		rp_pkgfile_free(&pf);
+
+		rp_trans_summary_init(&sum);
+		rp_trans_opts_init(&to);
+		to.root = root;
+		to.dbpath = dbp;
+		to.cachedir = cache;
+		to.logfile = logf;
+		to.arch = "x86_64";
+		to.noconfirm = 1;
+		to.noscriptlet = 1;
+		to.progress = capture_progress;
+		to.progress_ctx = &pc;
+		to.summary = &sum;
+		CHECK_INT(rp_trans_run(&conf, NULL, 0, &ts, &ldb, &plan, &to,
+		    NULL, &e), 0);
+		CHECK_INT(pc.calls, 1);
+		CHECK_INT(sum.ninstalled, 1);
+		CHECK_INT(sum.npkgs, 1);
+		rp_query_print_trans_summary(pc.plain, 0, &sum);
+		rp_query_print_trans_summary(pc.colored, 1, &sum);
+
+		plain_txt = slurp_tmpfile(pc.plain);
+		color_txt = slurp_tmpfile(pc.colored);
+		CHECK_STR(plain_txt,
+		    "(1/1) installing alpha (1.0-1)\n"
+		    "==> [OK] Installed 1 package: alpha (1.0-1)\n");
+		CHECK(strchr(plain_txt, '\033') == NULL);
+		CHECK(strstr(color_txt, RP_CLR_CORAL "(1/1)" RP_CLR_RESET
+		    " installing alpha (1.0-1)\n") != NULL);
+		CHECK(strstr(color_txt, RP_CLR_CORAL "==>" RP_CLR_RESET " "
+		    RP_CLR_GREEN "[OK]" RP_CLR_RESET " "
+		    RP_CLR_BOLD "Installed 1 package:" RP_CLR_RESET
+		    " alpha (1.0-1)\n") != NULL);
+
+		free(plain_txt);
+		free(color_txt);
+		fclose(pc.plain);
+		fclose(pc.colored);
+		rp_trans_summary_free(&sum);
+		rp_trans_opts_free(&to);
+		rp_plan_free(&plan);
+		rp_resolve_opts_free(&ro);
+	}
+
+	/* 3. Install beta (quiet=1 suppresses progress callback). */
+	{
+		struct rp_pkgfile pf;
+		struct rp_resolve_opts ro;
+		struct rp_plan plan;
+		struct rp_trans_opts to;
+		struct rp_trans_summary sum;
+		struct prog_capture pc;
+
+		pc.plain = tmpfile();
+		pc.colored = tmpfile();
+		pc.calls = 0;
+		CHECK_INT(rp_pkg_read(pb1, 0, NULL, NULL, &pf, &e), 0);
+		rp_resolve_opts_init(&ro);
+		CHECK_INT(rp_resolve_upgrade(&conf, NULL, 0, &ldb, NULL, 0,
+		    &pf, (const char *const *)&pb1, 1, &ro, &plan, &e), 0);
+		rp_pkgfile_free(&pf);
+
+		rp_trans_summary_init(&sum);
+		rp_trans_opts_init(&to);
+		to.root = root;
+		to.dbpath = dbp;
+		to.cachedir = cache;
+		to.logfile = logf;
+		to.arch = "x86_64";
+		to.noconfirm = 1;
+		to.noscriptlet = 1;
+		to.quiet = 1;
+		to.progress = capture_progress;
+		to.progress_ctx = &pc;
+		to.summary = &sum;
+		CHECK_INT(rp_trans_run(&conf, NULL, 0, &ts, &ldb, &plan, &to,
+		    NULL, &e), 0);
+		CHECK_INT(pc.calls, 0);
+
+		fclose(pc.plain);
+		fclose(pc.colored);
+		rp_trans_summary_free(&sum);
+		rp_trans_opts_free(&to);
+		rp_plan_free(&plan);
+		rp_resolve_opts_free(&ro);
+	}
+
+	/* 4. Multi-package upgrade + reinstall + fresh install + replaced removal! */
+	{
+		struct rp_pkgfile pfs[2];
+		const char *paths[2];
+		struct rp_resolve_opts ro;
+		struct rp_plan plan;
+		struct rp_trans_opts to;
+		struct rp_trans_summary sum;
+		struct prog_capture pc;
+		char *plain_txt;
+
+		paths[0] = pa2; /* upgrade alpha 1.0-1 -> 2.0-1 */
+		paths[1] = pc1; /* fresh install gamma 1.0-1 */
+		CHECK_INT(rp_pkg_read(pa2, 0, NULL, NULL, &pfs[0], &e), 0);
+		CHECK_INT(rp_pkg_read(pc1, 0, NULL, NULL, &pfs[1], &e), 0);
+		rp_resolve_opts_init(&ro);
+		CHECK_INT(rp_resolve_upgrade(&conf, NULL, 0, &ldb, NULL, 0,
+		    pfs, paths, 2, &ro, &plan, &e), 0);
+		rp_pkgfile_free(&pfs[0]);
+		rp_pkgfile_free(&pfs[1]);
+
+		/* Inject removal of beta 1.0-1 into plan to test mixed transaction. */
+		plan.remove = rp_xcalloc(1, sizeof *plan.remove);
+		plan.nremove = 1;
+		plan.remove[0].name = rp_xstrdup("beta");
+		plan.remove[0].version = rp_xstrdup("1.0-1");
+		plan.remove[0].replaced_by = rp_xstrdup("gamma");
+
+		pc.plain = tmpfile();
+		pc.colored = tmpfile();
+		pc.calls = 0;
+		rp_trans_summary_init(&sum);
+		rp_trans_opts_init(&to);
+		to.root = root;
+		to.dbpath = dbp;
+		to.cachedir = cache;
+		to.logfile = logf;
+		to.arch = "x86_64";
+		to.noconfirm = 1;
+		to.noscriptlet = 1;
+		to.progress = capture_progress;
+		to.progress_ctx = &pc;
+		to.summary = &sum;
+		CHECK_INT(rp_trans_run(&conf, NULL, 0, &ts, &ldb, &plan, &to,
+		    NULL, &e), 0);
+		CHECK_INT(pc.calls, 3);
+		CHECK_INT(sum.ninstalled, 1);
+		CHECK_INT(sum.nupgraded, 1);
+		CHECK_INT(sum.nremoved, 1);
+		rp_query_print_trans_summary(pc.plain, 0, &sum);
+
+		plain_txt = slurp_tmpfile(pc.plain);
+		CHECK_STR(plain_txt,
+		    "(1/3) removing beta (1.0-1)\n"
+		    "(2/3) upgrading alpha (1.0-1 -> 2.0-1)\n"
+		    "(3/3) installing gamma (1.0-1)\n"
+		    "==> [OK] Installed 1 package: gamma (1.0-1)\n"
+		    "==> [OK] Upgraded 1 package: alpha (1.0-1 -> 2.0-1)\n"
+		    "==> [OK] Removed 1 package: beta (1.0-1)\n");
+
+		free(plain_txt);
+		fclose(pc.plain);
+		fclose(pc.colored);
+		rp_trans_summary_free(&sum);
+		rp_trans_opts_free(&to);
+		rp_plan_free(&plan);
+		rp_resolve_opts_free(&ro);
+	}
+
+	/* 5. Reinstall gamma 1.0-1 + downgrade alpha 2.0-1 -> 1.0-1, then remove both. */
+	{
+		struct rp_pkgfile pfs[2];
+		const char *paths[2];
+		struct rp_resolve_opts ro;
+		struct rp_plan plan;
+		struct rp_trans_opts to;
+		struct rp_trans_summary sum;
+		struct prog_capture pc;
+		char *plain_txt;
+
+		paths[0] = pc1;
+		paths[1] = pa1;
+		CHECK_INT(rp_pkg_read(pc1, 0, NULL, NULL, &pfs[0], &e), 0);
+		CHECK_INT(rp_pkg_read(pa1, 0, NULL, NULL, &pfs[1], &e), 0);
+		rp_resolve_opts_init(&ro);
+		CHECK_INT(rp_resolve_upgrade(&conf, NULL, 0, &ldb, NULL, 0,
+		    pfs, paths, 2, &ro, &plan, &e), 0);
+		rp_pkgfile_free(&pfs[0]);
+		rp_pkgfile_free(&pfs[1]);
+
+		pc.plain = tmpfile();
+		pc.colored = tmpfile();
+		pc.calls = 0;
+		rp_trans_summary_init(&sum);
+		rp_trans_opts_init(&to);
+		to.root = root;
+		to.dbpath = dbp;
+		to.cachedir = cache;
+		to.logfile = logf;
+		to.arch = "x86_64";
+		to.noconfirm = 1;
+		to.noscriptlet = 1;
+		to.progress = capture_progress;
+		to.progress_ctx = &pc;
+		to.summary = &sum;
+		CHECK_INT(rp_trans_run(&conf, NULL, 0, &ts, &ldb, &plan, &to,
+		    NULL, &e), 0);
+		rp_query_print_trans_summary(pc.plain, 0, &sum);
+		plain_txt = slurp_tmpfile(pc.plain);
+		CHECK_STR(plain_txt,
+		    "(1/2) reinstalling gamma (1.0-1)\n"
+		    "(2/2) downgrading alpha (2.0-1 -> 1.0-1)\n"
+		    "==> [OK] Reinstalled 1 package: gamma (1.0-1)\n"
+		    "==> [OK] Downgraded 1 package: alpha (2.0-1 -> 1.0-1)\n");
+		free(plain_txt);
+		fclose(pc.plain);
+		fclose(pc.colored);
+		rp_trans_summary_free(&sum);
+		rp_trans_opts_free(&to);
+		rp_plan_free(&plan);
+		rp_resolve_opts_free(&ro);
+	}
+
+	/* 6. Multi-package removal indicator. */
+	{
+		struct rp_sl targets;
+		struct rp_resolve_opts ro;
+		struct rp_plan plan;
+		struct rp_trans_opts to;
+		struct rp_trans_summary sum;
+		struct prog_capture pc;
+		char *plain_txt;
+
+		rp_sl_init(&targets);
+		rp_sl_add(&targets, "alpha");
+		rp_sl_add(&targets, "gamma");
+		rp_resolve_opts_init(&ro);
+		CHECK_INT(rp_resolve_remove(&conf, &ldb, &targets, &ro, &plan,
+		    &e), 0);
+
+		pc.plain = tmpfile();
+		pc.colored = tmpfile();
+		pc.calls = 0;
+		rp_trans_summary_init(&sum);
+		rp_trans_opts_init(&to);
+		to.root = root;
+		to.dbpath = dbp;
+		to.cachedir = cache;
+		to.logfile = logf;
+		to.arch = "x86_64";
+		to.noconfirm = 1;
+		to.noscriptlet = 1;
+		to.progress = capture_progress;
+		to.progress_ctx = &pc;
+		to.summary = &sum;
+		CHECK_INT(rp_trans_run(&conf, NULL, 0, &ts, &ldb, &plan, &to,
+		    NULL, &e), 0);
+		rp_query_print_trans_summary(pc.plain, 0, &sum);
+		plain_txt = slurp_tmpfile(pc.plain);
+		CHECK_STR(plain_txt,
+		    "(1/2) removing alpha (1.0-1)\n"
+		    "(2/2) removing gamma (1.0-1)\n"
+		    "==> [OK] Removed 2 packages: alpha (1.0-1), gamma (1.0-1)\n");
+		free(plain_txt);
+		fclose(pc.plain);
+		fclose(pc.colored);
+		rp_trans_summary_free(&sum);
+		rp_trans_opts_free(&to);
+		rp_plan_free(&plan);
+		rp_resolve_opts_free(&ro);
+		rp_sl_free(&targets);
+	}
+
+	rp_trust_free(&ts);
+	rp_localdb_free(&ldb);
+	rp_conf_free(&conf);
+	free(pa1);
+	free(pa2);
+	free(pb1);
+	free(pc1);
+	free(logf);
+	free(cache);
+	free(dbp);
+	free(root);
+}
+
 int
 main(void)
 {
@@ -455,6 +824,7 @@ main(void)
 	test_noextract_patterns();
 	test_install_upgrade_backup_remove(tmpl);
 	test_interruption(tmpl);
+	test_indicators(tmpl);
 	rp_build_rm_tree(tmpl);
 	return t_done();
 }

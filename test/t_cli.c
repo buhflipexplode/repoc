@@ -2,8 +2,11 @@
 /* Copyright 2025 buhflipexplode */
 #include "posix.h"
 
+#include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "cli.h"
 #include "test.h"
@@ -181,6 +184,70 @@ test_status(void)
 	CHECK_INT(rp_cli_status(RP_E_FAIL), 1);
 }
 
+static void
+test_color_tty(void)
+{
+	FILE *reg = tmpfile();
+	int mfd = -1, sfd = -1;
+	const char *sname;
+	FILE *pty = NULL;
+
+	CHECK(reg != NULL);
+	unsetenv("NO_COLOR");
+	setenv("TERM", "xterm-256color", 1);
+
+	/* Non-TTY regular file: plain ASCII in auto mode, colored only if forced. */
+	CHECK_INT(rp_cli_use_color(reg, NULL), 0);
+	CHECK_INT(rp_cli_use_color(reg, "auto"), 0);
+	CHECK_INT(rp_cli_use_color(reg, "never"), 0);
+	CHECK_INT(rp_cli_use_color(reg, "always"), 1);
+	CHECK_INT(rp_cli_use_color(NULL, NULL), 0);
+
+	/* Real POSIX pseudo-terminal: test TTY, NO_COLOR, TERM=dumb, TERM=linux. */
+	mfd = posix_openpt(O_RDWR | O_NOCTTY);
+	if (mfd >= 0 && grantpt(mfd) == 0 && unlockpt(mfd) == 0 &&
+	    (sname = ptsname(mfd)) != NULL) {
+		sfd = open(sname, O_RDWR | O_NOCTTY);
+		if (sfd >= 0)
+			pty = fdopen(sfd, "w");
+	}
+	if (pty != NULL) {
+		CHECK(isatty(fileno(pty)) == 1);
+		unsetenv("NO_COLOR");
+		setenv("TERM", "xterm-256color", 1);
+		CHECK_INT(rp_cli_use_color(pty, NULL), 1);
+		CHECK_INT(rp_cli_use_color(pty, "auto"), 1);
+		CHECK_INT(rp_cli_use_color(pty, "never"), 0);
+
+		setenv("TERM", "foot", 1);
+		CHECK_INT(rp_cli_use_color(pty, NULL), 1);
+
+		/* NO_COLOR disables auto color on TTY. */
+		setenv("NO_COLOR", "1", 1);
+		CHECK_INT(rp_cli_use_color(pty, NULL), 0);
+		CHECK_INT(rp_cli_use_color(pty, "auto"), 0);
+		/* Empty NO_COLOR is treated as unset per no-color.org. */
+		setenv("NO_COLOR", "", 1);
+		CHECK_INT(rp_cli_use_color(pty, NULL), 1);
+		unsetenv("NO_COLOR");
+
+		/* dumb / linux / unset TERM use plain ASCII. */
+		setenv("TERM", "dumb", 1);
+		CHECK_INT(rp_cli_use_color(pty, NULL), 0);
+		setenv("TERM", "linux", 1);
+		CHECK_INT(rp_cli_use_color(pty, NULL), 0);
+		unsetenv("TERM");
+		CHECK_INT(rp_cli_use_color(pty, NULL), 0);
+
+		fclose(pty);
+	} else if (sfd >= 0) {
+		close(sfd);
+	}
+	if (mfd >= 0)
+		close(mfd);
+	fclose(reg);
+}
+
 int
 main(void)
 {
@@ -188,5 +255,6 @@ main(void)
 	test_parse();
 	test_stop();
 	test_status();
+	test_color_tty();
 	return t_done();
 }

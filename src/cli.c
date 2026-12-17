@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "cli.h"
 
@@ -50,6 +51,33 @@ rp_cli_warn(const char *fmt, ...)
 	vfprintf(stderr, fmt, ap);
 	va_end(ap);
 	fputc('\n', stderr);
+}
+
+int
+rp_cli_use_color(FILE *out, const char *color_opt)
+{
+	const char *nc, *term;
+	int fd;
+
+	if (color_opt != NULL) {
+		if (strcmp(color_opt, "never") == 0)
+			return 0;
+		if (strcmp(color_opt, "always") == 0)
+			return 1;
+	}
+	nc = getenv("NO_COLOR");
+	if (nc != NULL && nc[0] != '\0')
+		return 0;
+	if (out == NULL)
+		return 0;
+	fd = fileno(out);
+	if (fd < 0 || !isatty(fd))
+		return 0;
+	term = getenv("TERM");
+	if (term == NULL || term[0] == '\0' ||
+	    strcmp(term, "dumb") == 0 || strcmp(term, "linux") == 0)
+		return 0;
+	return 1;
 }
 
 static const struct rp_opt *

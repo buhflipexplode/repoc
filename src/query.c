@@ -12,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "cli.h"
 #include "lint.h"
 #include "query.h"
 #include "vercmp.h"
@@ -284,6 +285,99 @@ rp_query_print_format(FILE *out, const struct rp_plan *plan, const char *fmt)
 		}
 		fputc('\n', out);
 	}
+}
+
+void
+rp_query_print_trans_step(FILE *out, int color, size_t idx, size_t total,
+    int action, const char *name, const char *old_ver, const char *ver)
+{
+	if (out == NULL)
+		return;
+	if (color)
+		fprintf(out, "%s(%lu/%lu)%s ", RP_CLR_CORAL,
+		    (unsigned long)idx, (unsigned long)total, RP_CLR_RESET);
+	else
+		fprintf(out, "(%lu/%lu) ", (unsigned long)idx,
+		    (unsigned long)total);
+
+	switch (action) {
+	case RP_ACT_INSTALL:
+		fprintf(out, "installing %s (%s)\n", name, ver);
+		break;
+	case RP_ACT_UPGRADE:
+		fprintf(out, "upgrading %s (%s -> %s)\n", name,
+		    old_ver != NULL ? old_ver : "?", ver);
+		break;
+	case RP_ACT_REINSTALL:
+		fprintf(out, "reinstalling %s (%s)\n", name, ver);
+		break;
+	case RP_ACT_DOWNGRADE:
+		fprintf(out, "downgrading %s (%s -> %s)\n", name,
+		    old_ver != NULL ? old_ver : "?", ver);
+		break;
+	case RP_ACT_REMOVE:
+		fprintf(out, "removing %s (%s)\n", name, ver);
+		break;
+	default:
+		fprintf(out, "processing %s (%s)\n", name, ver);
+		break;
+	}
+	fflush(out);
+}
+
+static void
+print_summary_group(FILE *out, int color, const struct rp_trans_summary *sum,
+    int action, const char *verb, size_t cnt)
+{
+	size_t i, seen = 0;
+
+	if (cnt == 0)
+		return;
+	if (color)
+		fprintf(out, "%s==>%s %s[OK]%s %s%s %lu package%s:%s ",
+		    RP_CLR_CORAL, RP_CLR_RESET,
+		    RP_CLR_GREEN, RP_CLR_RESET,
+		    RP_CLR_BOLD, verb, (unsigned long)cnt,
+		    cnt == 1 ? "" : "s", RP_CLR_RESET);
+	else
+		fprintf(out, "==> [OK] %s %lu package%s: ", verb,
+		    (unsigned long)cnt, cnt == 1 ? "" : "s");
+
+	for (i = 0; i < sum->npkgs; i++) {
+		const struct rp_trans_done_pkg *dp = &sum->pkgs[i];
+
+		if (dp->action != action)
+			continue;
+		if (seen > 0)
+			fputs(", ", out);
+		if ((action == RP_ACT_UPGRADE || action == RP_ACT_DOWNGRADE) &&
+		    dp->old_version != NULL)
+			fprintf(out, "%s (%s -> %s)", dp->name,
+			    dp->old_version, dp->version);
+		else
+			fprintf(out, "%s (%s)", dp->name, dp->version);
+		seen++;
+	}
+	fputc('\n', out);
+}
+
+void
+rp_query_print_trans_summary(FILE *out, int color,
+    const struct rp_trans_summary *sum)
+{
+	if (out == NULL || sum == NULL || sum->npkgs == 0)
+		return;
+	print_summary_group(out, color, sum, RP_ACT_INSTALL, "Installed",
+	    sum->ninstalled);
+	print_summary_group(out, color, sum, RP_ACT_UPGRADE, "Upgraded",
+	    sum->nupgraded);
+	print_summary_group(out, color, sum, RP_ACT_REINSTALL, "Reinstalled",
+	    sum->nreinstalled);
+	print_summary_group(out, color, sum, RP_ACT_DOWNGRADE, "Downgraded",
+	    sum->ndowngraded);
+	print_summary_group(out, color, sum, RP_ACT_REMOVE, "Removed",
+	    sum->nremoved);
+	fflush(out);
 }
 
 /* ---- -Q queries ---- */

@@ -45,6 +45,39 @@ int rp_patterns_match(const struct rp_sl *patterns, const char *relpath);
 /* Scans logfile for unfinished "begin pkg ..." entries without "end pkg ...". */
 void rp_trans_check_unfinished(const char *logfile, struct rp_sl *unfinished);
 
+enum rp_trans_action {
+	RP_ACT_INSTALL = 1,
+	RP_ACT_UPGRADE,
+	RP_ACT_REINSTALL,
+	RP_ACT_DOWNGRADE,
+	RP_ACT_REMOVE
+};
+
+struct rp_trans_done_pkg {
+	int action;       /* enum rp_trans_action */
+	char *name;
+	char *old_version;/* non-NULL for UPGRADE and DOWNGRADE */
+	char *version;    /* committed (or removed) version */
+};
+
+struct rp_trans_summary {
+	struct rp_trans_done_pkg *pkgs;
+	size_t npkgs;
+	size_t cap;
+	size_t ninstalled;
+	size_t nupgraded;
+	size_t nreinstalled;
+	size_t ndowngraded;
+	size_t nremoved;
+};
+
+void rp_trans_summary_init(struct rp_trans_summary *s);
+void rp_trans_summary_free(struct rp_trans_summary *s);
+
+/* Optional per-package commit progress callback (1-based idx..total). */
+typedef void (*rp_trans_progress_fn)(size_t idx, size_t total, int action,
+    const char *name, const char *old_ver, const char *ver, void *ctx);
+
 /* Optional test hook invoked at named transaction milestones. */
 typedef void (*rp_trans_step_hook)(const char *step, const char *pkg,
     void *ctx);
@@ -69,6 +102,9 @@ struct rp_trans_opts {
 	struct rp_sl overwrite; /* --overwrite glob patterns */
 	rp_trans_confirm_fn confirm;
 	void *confirm_ctx;
+	rp_trans_progress_fn progress;
+	void *progress_ctx;
+	struct rp_trans_summary *summary;
 	rp_trans_step_hook step_hook;
 	void *step_ctx;
 };

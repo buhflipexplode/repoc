@@ -27,6 +27,9 @@ status() {
 has() {
 	if grep -q -- "$3" "$2"; then ok "$1"; else bad "$1" "$(cat "$2")"; fi
 }
+has_not() {
+	if grep -q -- "$3" "$2"; then bad "$1" "$(cat "$2")"; else ok "$1"; fi
+}
 
 export SOURCE_DATE_EPOCH=1700000000
 
@@ -200,14 +203,20 @@ status "repoc -Sg lists group" 0 "$REPOC" --config "$T/client.conf" -Sg base
 has "-Sg lists oksh-mock" "$T/out" "base oksh-mock"
 status "repoc -Sp prints plan and license table without installing" 0 "$REPOC" --config "$T/client.conf" -Sp app
 has "-Sp prints license table header" "$T/out" "verdict"
+has_not "-Sp does not print transaction commit summary" "$T/out" "==> \[OK\]"
 [ ! -d "$DBP/local/app-1.0-1" ] && ok "-Sp did not modify local DB" || bad "-Sp modified local DB"
 
 status "repoc -Sw downloads to cache without installing" 0 "$REPOC" --config "$T/client.conf" --noconfirm -Sw olda
+has_not "-Sw does not print transaction commit summary" "$T/out" "==> \[OK\]"
 [ -f "$CACHE/olda-1.0-1-x86_64.pkg.tar.zst" ] && ok "-Sw cached olda" || bad "-Sw did not cache"
 [ ! -d "$DBP/local/olda-1.0-1" ] && ok "-Sw did not install olda" || bad "-Sw installed olda"
 
 # ---- 4. -S install with dependencies + provides + soname + localdb check
 status "repoc -S installs app + liba + oksh-mock" 0 "$REPOC" --config "$T/client.conf" --noconfirm --noscriptlet -S app olda
+has "-S multi-pkg progress shows installing olda" "$T/out" "([1-4]/4) installing olda (1.0-1)"
+has "-S multi-pkg progress shows installing app" "$T/out" "([1-4]/4) installing app (1.0-1)"
+has "-S multi-pkg summary confirms 4 installed packages" "$T/out" "^==> \[OK\] Installed 4 packages: "
+if LC_ALL=C grep -q "$(printf '\033')" "$T/out"; then bad "non-TTY -S output contained ANSI escape"; else ok "non-TTY -S output is clean plain ASCII"; fi
 [ -f "$ROOT/usr/bin/app" ] && ok "extracted /usr/bin/app" || bad "missing /usr/bin/app"
 [ -f "$ROOT/etc/app.conf" ] && ok "extracted /etc/app.conf" || bad "missing /etc/app.conf"
 [ -f "$DBP/local/ALPM_DB_VERSION" ] && ok "wrote ALPM_DB_VERSION" || bad "missing ALPM_DB_VERSION"
@@ -219,6 +228,8 @@ if grep -q "^%REASON%$" "$DBP/local/app-1.0-1/desc"; then bad "explicit app shou
 # --needed skips up-to-date package
 status "repoc -S --needed skips installed app" 0 "$REPOC" --config "$T/client.conf" --noconfirm --needed -S app
 has "--needed says skipping" "$T/out" "up to date"
+has "--needed prints there is nothing to do" "$T/out" "^there is nothing to do$"
+has_not "--needed does not print misleading installed summary" "$T/out" "==> \[OK\]"
 
 # ---- 5. Queries (-Q, -Qi, -Ql, -Qo, -Qk, -Qkk, -Qe, -Qd, -Qt, -Qn, -Qs, -Qg, -Qp, -Dk, -T)
 status "repoc -Q lists installed" 0 "$REPOC" --config "$T/client.conf" -Q
@@ -295,6 +306,11 @@ has "-Qu shows app 1.0-1 -> 2.0-1" "$T/out" "app 1.0-1 -> 2.0-1"
 
 # -Su upgrades app & liba, replaces olda, writes etc/app.conf.repocnew, removes obsolete file!
 status "repoc -Su upgrades and processes replaces" 0 "$REPOC" --config "$T/client.conf" --noconfirm --noscriptlet -Su
+has "-Su mixed progress shows removing replaced olda" "$T/out" "^(1/3) removing olda (1.0-1)$"
+has "-Su mixed progress shows upgrading liba" "$T/out" "^(2/3) upgrading liba (1.0-1 -> 2.0-1)$"
+has "-Su mixed progress shows upgrading app" "$T/out" "^(3/3) upgrading app (1.0-1 -> 2.0-1)$"
+has "-Su mixed summary confirms upgraded packages" "$T/out" "^==> \[OK\] Upgraded 2 packages: liba (1.0-1 -> 2.0-1), app (1.0-1 -> 2.0-1)$"
+has "-Su mixed summary confirms removed replaced package" "$T/out" "^==> \[OK\] Removed 1 package: olda (1.0-1)$"
 [ ! -d "$DBP/local/olda-1.0-1" ] && ok "-Su replaced and removed olda" || bad "olda still installed"
 [ -d "$DBP/local/liba-2.0-1" ] && ok "-Su upgraded liba to 2.0-1" || bad "liba not upgraded"
 [ -d "$DBP/local/app-2.0-1" ] && ok "-Su upgraded app to 2.0-1" || bad "app not upgraded"
@@ -308,9 +324,13 @@ status "repoc -U refuses GPL pkg without AllowLicense even with --noconfirm" 6 "
 cat "$T/client.conf" > "$T/client-allow.conf"
 sed -i '/^PolicyFile/a AllowLicense = GPL-3.0-or-later' "$T/client-allow.conf"
 status "repoc -U accepts GPL pkg with AllowLicense" 0 "$REPOC" --config "$T/client-allow.conf" --noconfirm -U "$T/pkgs/gplpkg-1.0-1-x86_64.pkg.tar.zst"
+has "-U single install progress indicator" "$T/out" "^(1/1) installing gplpkg (1.0-1)$"
+has "-U single install summary indicator" "$T/out" "^==> \[OK\] Installed 1 package: gplpkg (1.0-1)$"
 status "repoc -Qm lists foreign gplpkg" 0 "$REPOC" --config "$T/client.conf" -Qm -q
 has "-Qm includes gplpkg" "$T/out" "^gplpkg$"
 status "repoc -R removes gplpkg" 0 "$REPOC" --config "$T/client.conf" --noconfirm -R gplpkg
+has "-R single remove progress indicator" "$T/out" "^(1/1) removing gplpkg (1.0-1)$"
+has "-R single remove summary indicator" "$T/out" "^==> \[OK\] Removed 1 package: gplpkg (1.0-1)$"
 
 # ---- 8. -D --asdeps / --asexplicit and -R (-Rs, -Rc, -Rn, HoldPkg, .repocsave)
 status "repoc -D --asexplicit marks liba and oksh-mock explicit" 0 "$REPOC" --config "$T/client.conf" -D --asexplicit liba oksh-mock
@@ -318,6 +338,9 @@ status "repoc -D --asdeps marks liba dep again" 0 "$REPOC" --config "$T/client.c
 status "repoc -R refuses HoldPkg oksh-mock under --noconfirm" 7 "$REPOC" --config "$T/client.conf" --noconfirm -Rc oksh-mock
 status "repoc -R refuses removing liba while app needs it" 7 "$REPOC" --config "$T/client.conf" --noconfirm -R liba
 status "repoc -Rs removes app + unused dep liba and saves modified backup as .repocsave" 0 "$REPOC" --config "$T/client.conf" --noconfirm --noscriptlet -Rs app
+has "-Rs multi-pkg remove progress 1/2" "$T/out" "^(1/2) removing app (2.0-1)$"
+has "-Rs multi-pkg remove progress 2/2" "$T/out" "^(2/2) removing liba (2.0-1)$"
+has "-Rs multi-pkg remove summary" "$T/out" "^==> \[OK\] Removed 2 packages: app (2.0-1), liba (2.0-1)$"
 [ ! -d "$DBP/local/app-2.0-1" ] && ok "app removed" || bad "app still installed"
 [ ! -d "$DBP/local/liba-2.0-1" ] && ok "-Rs removed unused dep liba" || bad "liba still installed"
 [ -d "$DBP/local/oksh-mock-7.9-1" ] && ok "-Rs kept explicit/HoldPkg oksh-mock" || bad "oksh-mock removed"
@@ -432,6 +455,7 @@ has "scriptlet post_remove args" "$SROOT/var/log/scr.trace" "^post_remove args=2
 
 # Failing pre_install aborts transaction and leaves package NOT installed!
 status "repoc -U aborts when pre_install fails" 1 "$REPOC" --config "$T/sclient.conf" --noconfirm -U "$T/pkgs/scrfail-1.0-1-x86_64.pkg.tar.zst"
+has_not "failed pre_install does not print [OK] summary" "$T/out" "==> \[OK\]"
 [ ! -d "$SROOT/var/lib/repoc/local/scrfail-1.0-1" ] && ok "scrfail not installed after pre_install failure" || bad "scrfail was installed"
 
 # ---- 10. Lock contention and stale lock CLI test
@@ -440,6 +464,149 @@ printf '99999999 %s\n' "$BID" > "$DBP/db.lck"
 status "repoc -Sy refuses stale lock without explicit option" 9 "$REPOC" --config "$T/client.conf" -Sy
 has "stale lock error names remove-stale-lock" "$T/err" "remove-stale-lock"
 status "repoc -Sy removes stale lock with --remove-stale-lock" 0 "$REPOC" --config "$T/client.conf" --remove-stale-lock -Sy
+
+# ---- 11. Transaction indicators: single -S, reinstall, mixed replace+install, PTY color vs NO_COLOR/TERM/quiet
+IROOT=$T/iroot
+mkdir -p "$IROOT" "$T/irepo"
+"$RKEY" --init -r "$IROOT" >/dev/null 2>&1
+"$RKEY" --import -r "$IROOT" --repo core "$T/keys/core.pem.pub" >/dev/null 2>&1
+
+mkpkg legacytool 1.0-1 core "license=MIT" "mkdir -p usr/bin; echo leg > usr/bin/legacytool"
+mkpkg newtool 1.0-1 core "license=MIT
+replaces='legacytool'
+conflicts='legacytool'" "mkdir -p usr/bin; echo new > usr/bin/newtool"
+status "build legacytool 1.0" 0 "$RBUILD" --config "$T/b.conf" -D "$T/src/core/legacytool-1.0-1" --worker "$T/tr/legacytool-1.0-1"
+status "build newtool 1.0" 0 "$RBUILD" --config "$T/b.conf" -D "$T/src/core/newtool-1.0-1" --worker "$T/tr/newtool-1.0-1"
+
+for p in legacytool-1.0-1-x86_64.pkg.tar.zst newtool-1.0-1-x86_64.pkg.tar.zst liba-1.0-1-x86_64.pkg.tar.zst; do
+	cp "$T/pkgs/$p" "$T/irepo/"
+	printf 'pass-core\n' | "$RKEY" --sign --key "$T/keys/core.pem" "$T/irepo/$p" >/dev/null 2>&1
+done
+printf 'pass-core\n' | "$RADD" --config "$T/b.conf" -s -k "$T/keys/core.pem" \
+	"$T/irepo/core.db.tar.zst" \
+	"$T/irepo/legacytool-1.0-1-x86_64.pkg.tar.zst" \
+	"$T/irepo/newtool-1.0-1-x86_64.pkg.tar.zst" \
+	"$T/irepo/liba-1.0-1-x86_64.pkg.tar.zst" >/dev/null 2>&1
+
+cat > "$T/iclient.conf" <<CONF
+[options]
+RootDir = $IROOT
+PolicyFile = $POLICY
+Architecture = x86_64
+SigLevel = Required
+LocalFileSigLevel = Never
+[core]
+Server = file://$T/irepo
+CONF
+
+status "indicator repo -Sy" 0 "$REPOC" --config "$T/iclient.conf" -Sy
+
+# Single -S install indicator
+status "single -S install legacytool" 0 "$REPOC" --config "$T/iclient.conf" --noconfirm -S legacytool
+has "single -S progress indicator" "$T/out" "^(1/1) installing legacytool (1.0-1)$"
+has "single -S summary indicator" "$T/out" "^==> \[OK\] Installed 1 package: legacytool (1.0-1)$"
+
+# Reinstall indicator (-S without --needed)
+status "reinstall -S legacytool" 0 "$REPOC" --config "$T/iclient.conf" --noconfirm -S legacytool
+has "reinstall -S progress indicator" "$T/out" "^(1/1) reinstalling legacytool (1.0-1)$"
+has "reinstall -S summary indicator" "$T/out" "^==> \[OK\] Reinstalled 1 package: legacytool (1.0-1)$"
+
+# Mixed replace/remove + fresh install (-S newtool replaces legacytool)
+status "mixed -S newtool replaces legacytool" 0 "$REPOC" --config "$T/iclient.conf" --noconfirm -S newtool
+has "mixed replace+install progress 1/2 removing" "$T/out" "^(1/2) removing legacytool (1.0-1)$"
+has "mixed replace+install progress 2/2 installing" "$T/out" "^(2/2) installing newtool (1.0-1)$"
+has "mixed replace+install summary installed" "$T/out" "^==> \[OK\] Installed 1 package: newtool (1.0-1)$"
+has "mixed replace+install summary removed" "$T/out" "^==> \[OK\] Removed 1 package: legacytool (1.0-1)$"
+
+# Multi-package mixed install + upgrade (-U liba 1.0 -> -U liba 2.0 + oksh-mock 7.9)
+status "install liba 1.0 for mixed install+upgrade" 0 "$REPOC" --config "$T/iclient.conf" --noconfirm -S liba
+status "mixed -U upgrade liba 1.0->2.0 + install oksh-mock 7.9" 0 "$REPOC" --config "$T/iclient.conf" --noconfirm -dd -U "$T/pkgs/liba-2.0-1-x86_64.pkg.tar.zst" "$T/pkgs/oksh-mock-7.9-1-x86_64.pkg.tar.zst"
+has "mixed install+upgrade progress upgrading liba" "$T/out" "([12]/2) upgrading liba (1.0-1 -> 2.0-1)"
+has "mixed install+upgrade progress installing oksh-mock" "$T/out" "([12]/2) installing oksh-mock (7.9-1)"
+has "mixed install+upgrade summary installed" "$T/out" "^==> \[OK\] Installed 1 package: oksh-mock (7.9-1)$"
+has "mixed install+upgrade summary upgraded" "$T/out" "^==> \[OK\] Upgraded 1 package: liba (1.0-1 -> 2.0-1)$"
+
+# Quiet (-q) suppresses both progress and summary on -S, -U, and -R
+status "quiet -Rq removes oksh-mock silently" 0 "$REPOC" --config "$T/iclient.conf" -q --noconfirm -R oksh-mock
+[ ! -s "$T/out" ] && ok "-Rq produced zero stdout bytes" || bad "-Rq was not quiet" "$(cat "$T/out")"
+status "quiet -Uq installs oksh-mock silently" 0 "$REPOC" --config "$T/iclient.conf" -q --noconfirm -U "$T/pkgs/oksh-mock-7.9-1-x86_64.pkg.tar.zst"
+[ ! -s "$T/out" ] && ok "-Uq produced zero stdout bytes" || bad "-Uq was not quiet" "$(cat "$T/out")"
+status "quiet -Rq cleanup oksh-mock" 0 "$REPOC" --config "$T/iclient.conf" -q --noconfirm -R oksh-mock
+
+# Interactive PTY color tests (Curve coral #EA8383 + green [OK], NO_COLOR, TERM=dumb, TERM=linux)
+if command -v python3 >/dev/null 2>&1; then
+	cat > "$T/run_pty.py" <<'PY'
+import os, pty, subprocess, sys
+
+mode = sys.argv[1]
+cmd = sys.argv[2:]
+env = dict(os.environ)
+env.pop("NO_COLOR", None)
+if mode == "color":
+    env["TERM"] = "xterm-256color"
+elif mode == "nocolor":
+    env["TERM"] = "xterm-256color"
+    env["NO_COLOR"] = "1"
+elif mode == "dumb":
+    env["TERM"] = "dumb"
+elif mode == "linux":
+    env["TERM"] = "linux"
+
+mfd, sfd = pty.openpty()
+p = subprocess.Popen(cmd, stdin=sfd, stdout=sfd, stderr=sfd, env=env, close_fds=True)
+os.close(sfd)
+chunks = []
+while True:
+    try:
+        data = os.read(mfd, 4096)
+        if not data:
+            break
+        chunks.append(data)
+    except OSError:
+        break
+os.close(mfd)
+rc = p.wait()
+sys.stdout.buffer.write(b"".join(chunks))
+sys.exit(rc)
+PY
+
+	ESC=$(printf '\033')
+	python3 "$T/run_pty.py" color "$REPOC" --config "$T/iclient.conf" --noconfirm -U "$T/pkgs/oksh-mock-7.9-1-x86_64.pkg.tar.zst" > "$T/pty-color.out"
+	[ $? = 0 ] && ok "PTY color install succeeded" || bad "PTY color install failed"
+	if LC_ALL=C grep -q "${ESC}\[1;38;2;234;131;131m" "$T/pty-color.out"; then
+		ok "PTY color output emits Curve coral #EA8383"
+	else
+		bad "PTY color output missing Curve coral #EA8383" "$(cat -v "$T/pty-color.out")"
+	fi
+	if LC_ALL=C grep -q "${ESC}\[1;32m\[OK\]${ESC}\[0m" "$T/pty-color.out"; then
+		ok "PTY color output emits green [OK] status marker"
+	else
+		bad "PTY color output missing green [OK] marker" "$(cat -v "$T/pty-color.out")"
+	fi
+
+	python3 "$T/run_pty.py" nocolor "$REPOC" --config "$T/iclient.conf" --noconfirm -R oksh-mock > "$T/pty-nc.out"
+	[ $? = 0 ] && ok "PTY NO_COLOR=1 remove succeeded" || bad "PTY NO_COLOR=1 remove failed"
+	if LC_ALL=C grep -q "$ESC" "$T/pty-nc.out"; then
+		bad "PTY NO_COLOR=1 emitted ANSI escapes" "$(cat -v "$T/pty-nc.out")"
+	else
+		ok "PTY NO_COLOR=1 emitted clean plain ASCII"
+	fi
+	has "PTY NO_COLOR=1 still prints plain ==> [OK] Removed summary" "$T/pty-nc.out" "==> \[OK\] Removed 1 package: oksh-mock (7.9-1)"
+
+	python3 "$T/run_pty.py" dumb "$REPOC" --config "$T/iclient.conf" --noconfirm -U "$T/pkgs/oksh-mock-7.9-1-x86_64.pkg.tar.zst" > "$T/pty-dumb.out"
+	if LC_ALL=C grep -q "$ESC" "$T/pty-dumb.out"; then
+		bad "PTY TERM=dumb emitted ANSI escapes" "$(cat -v "$T/pty-dumb.out")"
+	else
+		ok "PTY TERM=dumb emitted clean plain ASCII"
+	fi
+
+	python3 "$T/run_pty.py" linux "$REPOC" --config "$T/iclient.conf" --noconfirm -R oksh-mock > "$T/pty-linux.out"
+	if LC_ALL=C grep -q "$ESC" "$T/pty-linux.out"; then
+		bad "PTY TERM=linux emitted ANSI escapes" "$(cat -v "$T/pty-linux.out")"
+	else
+		ok "PTY TERM=linux emitted clean plain ASCII"
+	fi
+fi
 
 rm -rf "$T"
 echo "# s_w8: $n tests, $f failed"

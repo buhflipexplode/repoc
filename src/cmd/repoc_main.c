@@ -46,7 +46,7 @@ enum {
 	O_LOGFILE, O_ARCH, O_QUIET, O_DEBUG, O_VERBOSE,
 	O_CONFIRM, O_NOCONFIRM, O_NOSCRIPTLET, O_NEEDED,
 	O_ASDEPS, O_ASEXPLICIT, O_IGNORE, O_IGNOREGROUP, O_OVERWRITE,
-	O_DBONLY, O_PRINTFMT, O_MACHINE, O_STALE_LOCK, O_IGNORED
+	O_DBONLY, O_PRINTFMT, O_MACHINE, O_STALE_LOCK, O_COLOR, O_IGNORED
 };
 
 struct opts {
@@ -86,6 +86,7 @@ struct opts {
 	const char *logfile;
 	const char *arch;
 	const char *print_format;
+	const char *color;
 	int verbose;
 	int noconfirm;
 	int noscriptlet;
@@ -174,7 +175,7 @@ static const struct rp_opt defs[] = {
 	{ "machinereadable", 0, 0, O_MACHINE },
 	{ STALE_LOCK_OPT, 0, 0, O_STALE_LOCK },
 	{ "noprogressbar", 0, 0, O_IGNORED },
-	{ "color", 0, 1, O_IGNORED },
+	{ "color", 0, 1, O_COLOR },
 	{ NULL, 0, 0, 0 }
 };
 
@@ -268,6 +269,7 @@ on_opt(int id, const char *arg, void *ctx, struct rp_err *e)
 	case O_PRINTFMT: o->print_format = arg; break;
 	case O_MACHINE: o->machine = 1; break;
 	case O_STALE_LOCK: o->remove_stale_lock = 1; break;
+	case O_COLOR: o->color = arg; break;
 	default: break;
 	}
 	return 0;
@@ -415,13 +417,31 @@ confirm_prompt(const struct rp_plan *plan, void *ctx)
 	}
 }
 
+struct trans_ui_ctx {
+	int color;
+};
+
+static void
+on_trans_progress(size_t idx, size_t total, int action, const char *name,
+    const char *old_ver, const char *ver, void *ctx)
+{
+	const struct trans_ui_ctx *uic = ctx;
+
+	if (rp_quiet)
+		return;
+	rp_query_print_trans_step(stdout, uic != NULL ? uic->color : 0,
+	    idx, total, action, name, old_ver, ver);
+}
+
 static void
 fill_trans_opts(const struct opts *o, const struct client_ctx *cx,
-    struct rp_trans_opts *to)
+    struct rp_trans_opts *to, struct rp_trans_summary *sum,
+    struct trans_ui_ctx *uic)
 {
 	size_t i;
 
 	rp_trans_opts_init(to);
+	uic->color = rp_cli_use_color(stdout, o->color);
 	to->root = cx->root;
 	to->dbpath = cx->dbpath;
 	to->cachedir = cx->cachedir;
@@ -439,6 +459,9 @@ fill_trans_opts(const struct opts *o, const struct client_ctx *cx,
 		rp_sl_add(&to->overwrite, o->overwrite.v[i]);
 	to->confirm = confirm_prompt;
 	to->confirm_ctx = (void *)o;
+	to->progress = on_trans_progress;
+	to->progress_ctx = uic;
+	to->summary = sum;
 }
 
 /* ---- W7 package / DB file verification (-Qk on files, -Dk on DB files) ---- */
@@ -783,8 +806,11 @@ cmd_sync(const struct opts *o, const struct rp_sl *targets)
 			status = 0;
 		} else {
 			struct rp_trans_opts to;
+			struct rp_trans_summary sum;
+			struct trans_ui_ctx uic;
 
-			fill_trans_opts(o, &cx, &to);
+			rp_trans_summary_init(&sum);
+			fill_trans_opts(o, &cx, &to, &sum, &uic);
 			rc = rp_trans_run(&cx.conf, &cx.pol, cx.pol_loaded,
 			    &cx.ts, &ldb, &plan, &to, &warns, &e);
 			print_sl_warns(&warns);
@@ -792,7 +818,11 @@ cmd_sync(const struct opts *o, const struct rp_sl *targets)
 			if (rc != 0) {
 				rp_cli_error(&e);
 				status = rp_cli_status(rc);
+			} else if (!rp_quiet && !to.downloadonly) {
+				rp_query_print_trans_summary(stdout,
+				    uic.color, &sum);
 			}
+			rp_trans_summary_free(&sum);
 			rp_trans_opts_free(&to);
 		}
 		rp_plan_free(&plan);
@@ -914,8 +944,11 @@ cmd_upgrade(const struct opts *o, const struct rp_sl *files)
 			status = 0;
 		} else {
 			struct rp_trans_opts to;
+			struct rp_trans_summary sum;
+			struct trans_ui_ctx uic;
 
-			fill_trans_opts(o, &cx, &to);
+			rp_trans_summary_init(&sum);
+			fill_trans_opts(o, &cx, &to, &sum, &uic);
 			rc = rp_trans_run(&cx.conf, &cx.pol, cx.pol_loaded,
 			    &cx.ts, &ldb, &plan, &to, &warns, &e);
 			print_sl_warns(&warns);
@@ -923,7 +956,11 @@ cmd_upgrade(const struct opts *o, const struct rp_sl *files)
 			if (rc != 0) {
 				rp_cli_error(&e);
 				status = rp_cli_status(rc);
+			} else if (!rp_quiet && !to.downloadonly) {
+				rp_query_print_trans_summary(stdout,
+				    uic.color, &sum);
 			}
+			rp_trans_summary_free(&sum);
 			rp_trans_opts_free(&to);
 		}
 		rp_plan_free(&plan);
@@ -997,8 +1034,11 @@ cmd_remove(const struct opts *o, const struct rp_sl *targets)
 		status = 0;
 	} else {
 		struct rp_trans_opts to;
+		struct rp_trans_summary sum;
+		struct trans_ui_ctx uic;
 
-		fill_trans_opts(o, &cx, &to);
+		rp_trans_summary_init(&sum);
+		fill_trans_opts(o, &cx, &to, &sum, &uic);
 		rc = rp_trans_run(&cx.conf, &cx.pol, 0, &cx.ts, &ldb, &plan,
 		    &to, &warns, &e);
 		print_sl_warns(&warns);
@@ -1006,7 +1046,10 @@ cmd_remove(const struct opts *o, const struct rp_sl *targets)
 		if (rc != 0) {
 			rp_cli_error(&e);
 			status = rp_cli_status(rc);
+		} else if (!rp_quiet) {
+			rp_query_print_trans_summary(stdout, uic.color, &sum);
 		}
+		rp_trans_summary_free(&sum);
 		rp_trans_opts_free(&to);
 	}
 

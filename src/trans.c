@@ -22,6 +22,7 @@
 #include "scriptlet.h"
 #include "sync.h"
 #include "trans.h"
+#include "vercmp.h"
 
 /* ---- signal handling ---- */
 
@@ -112,6 +113,55 @@ rp_trans_opts_free(struct rp_trans_opts *o)
 {
 	rp_sl_free(&o->overwrite);
 	memset(o, 0, sizeof *o);
+}
+
+void
+rp_trans_summary_init(struct rp_trans_summary *s)
+{
+	memset(s, 0, sizeof *s);
+}
+
+void
+rp_trans_summary_free(struct rp_trans_summary *s)
+{
+	size_t i;
+
+	if (s == NULL)
+		return;
+	for (i = 0; i < s->npkgs; i++) {
+		free(s->pkgs[i].name);
+		free(s->pkgs[i].old_version);
+		free(s->pkgs[i].version);
+	}
+	free(s->pkgs);
+	memset(s, 0, sizeof *s);
+}
+
+static void
+summary_record(struct rp_trans_summary *s, int action, const char *name,
+    const char *old_ver, const char *ver)
+{
+	struct rp_trans_done_pkg *dp;
+
+	if (s == NULL)
+		return;
+	if (s->npkgs == s->cap) {
+		s->cap = s->cap == 0 ? 16 : s->cap * 2;
+		s->pkgs = rp_xrealloc(s->pkgs, s->cap * sizeof *s->pkgs);
+	}
+	dp = &s->pkgs[s->npkgs++];
+	dp->action = action;
+	dp->name = rp_xstrdup(name);
+	dp->old_version = old_ver != NULL ? rp_xstrdup(old_ver) : NULL;
+	dp->version = rp_xstrdup(ver);
+	switch (action) {
+	case RP_ACT_INSTALL: s->ninstalled++; break;
+	case RP_ACT_UPGRADE: s->nupgraded++; break;
+	case RP_ACT_REINSTALL: s->nreinstalled++; break;
+	case RP_ACT_DOWNGRADE: s->ndowngraded++; break;
+	case RP_ACT_REMOVE: s->nremoved++; break;
+	default: break;
+	}
 }
 
 /* ---- unfinished transaction log check ---- */
@@ -1449,7 +1499,7 @@ rp_trans_run(const struct rp_conf *conf, const struct rp_policy *pol,
 	char **pkg_paths = NULL;
 	struct rp_sl *validations = NULL;
 	struct rp_pkgfile *pfs = NULL;
-	size_t i, npfs = 0;
+	size_t i, npfs = 0, step_idx = 0, total_steps = 0;
 	int have_lock = 0, rc = 0;
 	int warned_nonroot = 0, warned_nochroot = 0;
 	struct sigaction sa_new, sa_old_int, sa_old_term;
@@ -1633,6 +1683,11 @@ rp_trans_run(const struct rp_conf *conf, const struct rp_policy *pol,
 	if (to->logfile != NULL)
 		(void)rp_log_append(to->logfile, "begin transaction");
 
+	for (i = 0; i < plan->nremove; i++)
+		if (rp_localdb_find(ldb, plan->remove[i].name) >= 0)
+			total_steps++;
+	total_steps += plan->ninstall;
+
 	/* Step 7a: Removals (in plan->remove order). */
 	for (i = 0; i < plan->nremove; i++) {
 		const struct rp_plan_rm *rm = &plan->remove[i];
@@ -1651,6 +1706,11 @@ rp_trans_run(const struct rp_conf *conf, const struct rp_policy *pol,
 		if (to->logfile != NULL)
 			(void)rp_log_append(to->logfile, "begin pkg remove %s %s",
 			    rm->name, rm->version);
+		step_idx++;
+		if (!to->quiet && to->progress != NULL)
+			to->progress(step_idx, total_steps, RP_ACT_REMOVE,
+			    rm->name, NULL, saved_old.meta.version,
+			    to->progress_ctx);
 
 		if (!to->noscriptlet && !to->dbonly && saved_old.has_install) {
 			struct rp_err ie;
@@ -1702,6 +1762,8 @@ rp_trans_run(const struct rp_conf *conf, const struct rp_policy *pol,
 		if (to->logfile != NULL)
 			(void)rp_log_append(to->logfile, "end pkg remove %s %s",
 			    rm->name, rm->version);
+		summary_record(to->summary, RP_ACT_REMOVE, rm->name, NULL,
+		    saved_old.meta.version);
 		free(inst_txt);
 		rp_local_pkg_free(&saved_old);
 	}
@@ -1711,7 +1773,7 @@ rp_trans_run(const struct rp_conf *conf, const struct rp_policy *pol,
 		const struct rp_plan_pkg *it = &plan->install[i];
 		long lidx = rp_localdb_find(ldb, it->meta.name);
 		struct rp_local_pkg old_pkg, new_pkg;
-		int has_old = 0;
+		int has_old = 0, pkg_act = RP_ACT_INSTALL;
 		const char *action_word = lidx >= 0 ? "upgrade" : "install";
 
 		if (g_trans_sig != 0) {
@@ -1720,12 +1782,27 @@ rp_trans_run(const struct rp_conf *conf, const struct rp_policy *pol,
 		}
 		rp_local_pkg_init(&old_pkg);
 		if (lidx >= 0) {
+			int vc;
+
 			rp_local_pkg_copy(&old_pkg, &ldb->p[lidx]);
 			has_old = 1;
+			vc = rp_vercmp(it->meta.version, old_pkg.meta.version);
+			if (vc > 0)
+				pkg_act = RP_ACT_UPGRADE;
+			else if (vc == 0)
+				pkg_act = RP_ACT_REINSTALL;
+			else
+				pkg_act = RP_ACT_DOWNGRADE;
 		}
 		if (to->logfile != NULL)
 			(void)rp_log_append(to->logfile, "begin pkg %s %s %s",
 			    action_word, it->meta.name, it->meta.version);
+		step_idx++;
+		if (!to->quiet && to->progress != NULL)
+			to->progress(step_idx, total_steps, pkg_act,
+			    it->meta.name,
+			    has_old ? old_pkg.meta.version : NULL,
+			    it->meta.version, to->progress_ctx);
 
 		/* a. pre_install / pre_upgrade */
 		fire_hook(to, "pre_scriptlet", it->meta.name);
@@ -1797,6 +1874,8 @@ rp_trans_run(const struct rp_conf *conf, const struct rp_policy *pol,
 		if (to->logfile != NULL)
 			(void)rp_log_append(to->logfile, "end pkg %s %s %s",
 			    action_word, it->meta.name, it->meta.version);
+		summary_record(to->summary, pkg_act, it->meta.name,
+		    has_old ? old_pkg.meta.version : NULL, it->meta.version);
 		rp_local_pkg_free(&old_pkg);
 	}
 
